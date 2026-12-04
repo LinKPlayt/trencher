@@ -43,7 +43,7 @@ Cloudflare builds and deploys on every push. Nothing to install locally.
    | Project / Worker name | `trencher` (must match `name` in `wrangler.toml`) |
    | Production branch | `main` (the branch that holds this code) |
    | Root directory | `/` (empty) |
-   | Build command | *(empty)* |
+   | Build command | *(empty)*, or `npm run build` (a dry-run bundle, harmless) |
    | Deploy command | `npx wrangler deploy` |
 
 3. **Save and Deploy.** Cloudflare installs the dependencies with `npm ci` (Node 22, from `.node-version`) and runs `wrangler deploy`. That creates the Worker, the Durable Object with its SQLite storage, and the 5-minute cron.
