@@ -22,6 +22,8 @@ const schema = z.object({
   WALLET_SECRET_KEY: z.string().optional(),
   LIVE_TRADING_ACK: z.string().optional(),
   PAPER_STARTING_SOL: num(5),
+  /** Extra slippage applied to every paper fill on top of the Jupiter quote (real fills land worse than quotes). */
+  PAPER_EXTRA_SLIPPAGE_PCT: num(1.5),
 
   // ---- Sizing / portfolio limits ----
   POSITION_SIZE_SOL: num(0.1),
@@ -80,6 +82,8 @@ const schema = z.object({
   /** Rebuild early trades from blocks over RPC when the live chain stream didn't see a launch. */
   EARLY_FROM_BLOCKS: bool(true),
   RPC_MAX_RPS: num(4),
+  /** Re-read the mint account on-chain right before every buy (authorities, Token-2022 traps). */
+  ONCHAIN_PREBUY_CHECK: bool(true),
   MIN_MINUTES_TO_GRADUATE: num(10),
   MAX_DEV_BUY_SOL: num(3),
 
@@ -106,10 +110,16 @@ const schema = z.object({
   AI_MAX_CALLS_PER_HOUR: num(30),
 
   // ---- Live execution ----
-  /** Per-trade ceiling in live mode (code caps it further, see execution/limits.ts). */
+  /** Per-trade ceiling in live mode (code caps it further, see HARD_LIMITS in execution/live.ts). */
   LIVE_MAX_TRADE_SOL: num(0.05),
   LIVE_MAX_DAILY_SPEND_SOL: num(0.5),
   PRIORITY_FEE_MAX_LAMPORTS: num(1_000_000),
+
+  // ---- Alerts ----
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_CHAT_ID: z.string().optional(),
+  ALERT_LEVEL: z.enum(['all', 'important']).default('all'),
 
   // ---- Engine ----
   LOOP_INTERVAL_SECONDS: num(15),
@@ -148,6 +158,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       publicKey: p.WALLET_PUBLIC_KEY,
       secretKey: p.WALLET_SECRET_KEY,
       paperStartingSol: p.PAPER_STARTING_SOL,
+      paperExtraSlippagePct: p.PAPER_EXTRA_SLIPPAGE_PCT,
     },
     live: {
       acknowledged: p.LIVE_TRADING_ACK === LIVE_ACK_PHRASE,
@@ -195,6 +206,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       maxDevLinkedPct: p.MAX_DEV_LINKED_PCT,
       minMinutesToGraduate: p.MIN_MINUTES_TO_GRADUATE,
       maxDevBuySol: p.MAX_DEV_BUY_SOL,
+      onchainPrebuyCheck: p.ONCHAIN_PREBUY_CHECK,
     },
     discovery: {
       sources: p.DISCOVERY_SOURCES.split(',').map((x) => x.trim()).filter(Boolean),
@@ -221,6 +233,12 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       aiModel: p.AI_MODEL,
       aiMinConviction: p.AI_MIN_CONVICTION,
       aiMaxCallsPerHour: p.AI_MAX_CALLS_PER_HOUR,
+    },
+    alerts: {
+      webhookUrl: p.ALERT_WEBHOOK_URL,
+      telegramBotToken: p.TELEGRAM_BOT_TOKEN,
+      telegramChatId: p.TELEGRAM_CHAT_ID,
+      level: p.ALERT_LEVEL,
     },
     engine: {
       loopIntervalSeconds: p.LOOP_INTERVAL_SECONDS,

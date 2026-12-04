@@ -1,3 +1,4 @@
+import { Alerter } from './alerts.js';
 import type { Config } from './config.js';
 import { Controls } from './control/controls.js';
 import { JupiterClient } from './data/jupiter.js';
@@ -12,6 +13,7 @@ import { Journal, OutcomeTracker } from './journal/journal.js';
 import { log, setLogLevel } from './logger.js';
 import { Portfolio } from './portfolio/portfolio.js';
 import { RiskManager } from './risk/riskManager.js';
+import { checkMintOnChain } from './safety/onchain.js';
 import type { Sql } from './store/sql.js';
 import { AiStrategy } from './strategy/ai.js';
 import { MomentumStrategy } from './strategy/momentum.js';
@@ -30,6 +32,7 @@ export interface App {
   journal: Journal;
   discovery: Discovery;
   engine: Engine;
+  alerter: Alerter;
 }
 
 export interface AppOptions {
@@ -68,7 +71,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     executor = live;
     log.warn(`LIVE TRADING ENABLED for wallet ${signer.address}`, { maxTradeSol: config.live.maxTradeSol, maxDailySpendSol: config.live.maxDailySpendSol });
   } else {
-    executor = new PaperExecutor(jup, config.risk.slippageBps);
+    executor = new PaperExecutor(jup, config.risk.slippageBps, config.wallet.paperExtraSlippagePct);
   }
 
   let strategy: Strategy = new MomentumStrategy();
@@ -85,12 +88,18 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     }
   }
 
+  const alerter = new Alerter(config.alerts, `trencher ${config.mode}`);
+  if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
   const risk = new RiskManager(config.risk, controls);
   const engine = new Engine({
     cfg: config, jup, executor, portfolio, risk, strategy, controls, journal,
     hub: discovery.hub, bundles: discovery.bundles, earlyBlocks: discovery.earlyBlocks,
     outcomes: config.journal.shadowTracking ? new OutcomeTracker(journal) : undefined,
     reconcile: live ? () => live.reconcile(portfolio) : undefined,
+    preBuyCheck: config.safety.onchainPrebuyCheck
+      ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
+      : undefined,
+    alert: (level, text) => alerter.send(level, text),
   });
-  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine };
+  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter };
 }

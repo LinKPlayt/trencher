@@ -13,7 +13,15 @@ export interface TradeStats {
   worstPct: number | null;
   avgHoldMinutes: number;
   byExitReason: { reason: string; n: number; pnlSol: number }[];
+  /** Largest peak-to-trough fall of cumulative realised PnL (SOL, positive number). */
+  maxDrawdownSol: number;
+  /** Total PnL with the single best trade removed: is the edge more than one lucky hit? */
+  pnlExBestSol: number;
+  /** Days between the first and the latest closed trade in the window. */
+  spanDays: number;
 }
+
+export interface ReadinessCheck { id: string; ok: boolean; detail: string }
 
 export interface ShadowGroup {
   n: number;
@@ -47,6 +55,35 @@ export interface Report {
   filters: FilterStat[];
   decisions: { strategy: string; action: string; n: number }[];
   screenings24h: { total: number; passed: number };
+  /** Go-live checklist computed from the journal. Advisory: nothing enforces it, but read it before funding a wallet. */
+  readiness: { ready: boolean; checks: ReadinessCheck[] };
+}
+
+/** Thresholds for the go-live checklist. Deliberately strict: meme-coin returns are fat-tailed and noisy. */
+export const READINESS = {
+  minTrades: 40,
+  minSpanDays: 7,
+  minProfitFactor: 1.3,
+  minSettledShadow: 30,
+  maxPassedRugRatePct: 10,
+};
+
+function readiness(t: TradeStats, shadow: Report['shadow']): Report['readiness'] {
+  const R = READINESS;
+  const p = shadow.passed, r = shadow.rejected;
+  const checks: ReadinessCheck[] = [
+    { id: 'sample_size', ok: t.closed >= R.minTrades, detail: `${t.closed}/${R.minTrades} closed trades` },
+    { id: 'time_span', ok: t.spanDays >= R.minSpanDays, detail: `${t.spanDays.toFixed(1)}/${R.minSpanDays} days of trading (different market regimes)` },
+    { id: 'net_profit', ok: t.pnlSol > 0, detail: `PnL ${t.pnlSol} SOL after fees and paper slippage` },
+    { id: 'profit_factor', ok: (t.profitFactor ?? (t.closed > 0 && t.pnlSol > 0 ? Infinity : 0)) >= R.minProfitFactor, detail: `profit factor ${t.profitFactor ?? 'n/a'} (need >= ${R.minProfitFactor})` },
+    { id: 'not_one_lucky_trade', ok: t.pnlExBestSol > 0, detail: `PnL without the best trade ${t.pnlExBestSol} SOL` },
+    { id: 'drawdown', ok: t.pnlSol > 0 && t.maxDrawdownSol <= t.pnlSol, detail: `max drawdown ${t.maxDrawdownSol} SOL vs PnL ${t.pnlSol} SOL (need PnL >= drawdown)` },
+    { id: 'passed_tokens_rarely_rug', ok: p.settled >= R.minSettledShadow && p.rugRatePct <= R.maxPassedRugRatePct,
+      detail: `${p.rugRatePct}% of ${p.settled} settled passed tokens rugged (need <= ${R.maxPassedRugRatePct}% over >= ${R.minSettledShadow})` },
+    { id: 'filters_beat_baseline', ok: p.settled > 0 && r.settled > 0 && p.rugRatePct < r.rugRatePct,
+      detail: `rug rate passed ${p.rugRatePct}% vs rejected ${r.rugRatePct}%` },
+  ];
+  return { ready: checks.every((c) => c.ok), checks };
 }
 
 const median = (xs: number[]) => {
@@ -78,6 +115,10 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
   const since = now - sinceMs;
   const closed = sql.all<{ cost_sol: number; pnl_sol: number; opened_at: number; closed_at: number; exit_reason: string }>(
     "SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?", mode, since);
+  closed.sort((a, b) => a.closed_at - b.closed_at);
+  let cum = 0, peak = 0, maxDd = 0;
+  for (const t of closed) { cum += t.pnl_sol; peak = Math.max(peak, cum); maxDd = Math.max(maxDd, peak - cum); }
+  const best = closed.reduce((m, t) => Math.max(m, t.pnl_sol), -Infinity);
   const pnlPcts = closed.map((t) => (t.cost_sol > 0 ? (t.pnl_sol / t.cost_sol) * 100 : 0));
   const grossWin = closed.filter((t) => t.pnl_sol > 0).reduce((s, t) => s + t.pnl_sol, 0);
   const grossLoss = -closed.filter((t) => t.pnl_sol < 0).reduce((s, t) => s + t.pnl_sol, 0);
@@ -108,36 +149,43 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
 
   const s24 = sql.get<{ total: number; passed: number | null }>('SELECT COUNT(*) AS total, SUM(safe) AS passed FROM screenings WHERE at >= ?', now - 24 * 3_600_000);
 
+  const trades: TradeStats = {
+    closed: closed.length,
+    wins: closed.filter((t) => t.pnl_sol > 0).length,
+    winRatePct: pct(closed.filter((t) => t.pnl_sol > 0).length, closed.length),
+    pnlSol: +closed.reduce((s, t) => s + t.pnl_sol, 0).toFixed(4),
+    avgPnlPct: closed.length ? +(pnlPcts.reduce((a, b) => a + b, 0) / closed.length).toFixed(1) : 0,
+    medianPnlPct: +(median(pnlPcts) ?? 0).toFixed(1),
+    profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
+    bestPct: pnlPcts.length ? +Math.max(...pnlPcts).toFixed(1) : null,
+    worstPct: pnlPcts.length ? +Math.min(...pnlPcts).toFixed(1) : null,
+    avgHoldMinutes: closed.length ? Math.round(closed.reduce((s, t) => s + (t.closed_at - t.opened_at), 0) / closed.length / 60_000) : 0,
+    byExitReason: [...byReason].map(([reason, v]) => ({ reason, n: v.n, pnlSol: +v.pnlSol.toFixed(4) })).sort((a, b) => b.n - a.n),
+    maxDrawdownSol: +maxDd.toFixed(4),
+    pnlExBestSol: closed.length ? +(cum - best).toFixed(4) : 0,
+    spanDays: closed.length ? +((closed[closed.length - 1]!.closed_at - closed[0]!.opened_at) / 86_400_000).toFixed(2) : 0,
+  };
+  const shadow = {
+    passed: shadowGroup(outcomes.filter((o) => o.verdict === 'pass')),
+    rejected: shadowGroup(rejected),
+    all: shadowGroup(outcomes),
+  };
+
   return {
     generatedAt: now,
     mode,
-    trades: {
-      closed: closed.length,
-      wins: closed.filter((t) => t.pnl_sol > 0).length,
-      winRatePct: pct(closed.filter((t) => t.pnl_sol > 0).length, closed.length),
-      pnlSol: +closed.reduce((s, t) => s + t.pnl_sol, 0).toFixed(4),
-      avgPnlPct: closed.length ? +(pnlPcts.reduce((a, b) => a + b, 0) / closed.length).toFixed(1) : 0,
-      medianPnlPct: +(median(pnlPcts) ?? 0).toFixed(1),
-      profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
-      bestPct: pnlPcts.length ? +Math.max(...pnlPcts).toFixed(1) : null,
-      worstPct: pnlPcts.length ? +Math.min(...pnlPcts).toFixed(1) : null,
-      avgHoldMinutes: closed.length ? Math.round(closed.reduce((s, t) => s + (t.closed_at - t.opened_at), 0) / closed.length / 60_000) : 0,
-      byExitReason: [...byReason].map(([reason, v]) => ({ reason, n: v.n, pnlSol: +v.pnlSol.toFixed(4) })).sort((a, b) => b.n - a.n),
-    },
+    trades,
     open: {
       positions: open.length,
       costSol: +open.reduce((s, p) => s + p.cost_sol * Number((BigInt(p.tokens_held) * 1_000_000n) / (BigInt(p.tokens_bought) || 1n)) / 1_000_000, 0).toFixed(4),
       valueSol: +open.reduce((s, p) => s + p.last_value_sol, 0).toFixed(4),
     },
-    shadow: {
-      passed: shadowGroup(outcomes.filter((o) => o.verdict === 'pass')),
-      rejected: shadowGroup(rejected),
-      all: shadowGroup(outcomes),
-    },
+    shadow,
     filters,
     decisions: sql.all<{ strategy: string; action: string; n: number }>(
       'SELECT strategy, action, COUNT(*) AS n FROM decisions WHERE at >= ? GROUP BY strategy, action ORDER BY strategy, action', since),
     screenings24h: { total: s24?.total ?? 0, passed: s24?.passed ?? 0 },
+    readiness: readiness(trades, shadow),
   };
 }
 
@@ -150,7 +198,7 @@ export function formatReport(r: Report): string {
     `TRENCHER REPORT (${r.mode}) ${new Date(r.generatedAt).toISOString()}`,
     '',
     `Trades: ${t.closed} closed, win rate ${t.winRatePct}%, PnL ${t.pnlSol} SOL, avg ${t.avgPnlPct}% / median ${t.medianPnlPct}%, profit factor ${t.profitFactor ?? 'n/a'}`,
-    `        best ${t.bestPct ?? '-'}%, worst ${t.worstPct ?? '-'}%, avg hold ${t.avgHoldMinutes} min`,
+    `        best ${t.bestPct ?? '-'}%, worst ${t.worstPct ?? '-'}%, avg hold ${t.avgHoldMinutes} min, max drawdown ${t.maxDrawdownSol} SOL`,
     ...t.byExitReason.map((e) => `        ${e.reason}: ${e.n} trades, ${e.pnlSol} SOL`),
     `Open:   ${r.open.positions} positions, cost ${r.open.costSol} SOL, value ${r.open.valueSol} SOL`,
     '',
@@ -164,6 +212,9 @@ export function formatReport(r: Report): string {
     '',
     `Screenings (24h): ${r.screenings24h.total}, passed ${r.screenings24h.passed}`,
     ...r.decisions.map((d) => `Decisions: ${d.strategy} ${d.action} x${d.n}`),
+    '',
+    `Go-live readiness: ${r.readiness.ready ? 'READY (all checks pass - still start with the smallest size)' : 'NOT READY'}`,
+    ...r.readiness.checks.map((c) => `  [${c.ok ? 'x' : ' '}] ${c.id.padEnd(26)} ${c.detail}`),
   ];
   return lines.join('\n');
 }

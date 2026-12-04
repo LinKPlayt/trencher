@@ -1,0 +1,57 @@
+import { log } from './logger.js';
+
+export type AlertLevel = 'trade' | 'warn' | 'critical';
+
+export interface AlertConfig {
+  /** Discord or Slack incoming-webhook URL (both accept this payload). */
+  webhookUrl?: string;
+  telegramBotToken?: string;
+  telegramChatId?: string;
+  /** "all" = every trade; "important" = only warnings and critical events. */
+  level: 'all' | 'important';
+}
+
+/**
+ * Push notifications for an unattended bot: buys, sells, rug exits, write-offs and the entry gate closing
+ * (kill switch, daily loss limit, losing-streak cooldown). Fire-and-forget, never throws into the engine.
+ * Call flush() before a short-lived runtime (a Durable Object alarm) returns.
+ */
+export class Alerter {
+  private pending = new Set<Promise<void>>();
+  private sentThisHour = 0;
+  private hourStart = 0;
+
+  constructor(private cfg: AlertConfig, private prefix = 'trencher', private maxPerHour = 60, private fetchFn: typeof fetch = (...a) => fetch(...a)) {}
+
+  get enabled() { return !!(this.cfg.webhookUrl || (this.cfg.telegramBotToken && this.cfg.telegramChatId)); }
+
+  send(level: AlertLevel, text: string) {
+    if (!this.enabled) return;
+    if (level === 'trade' && this.cfg.level === 'important') return;
+    const now = Date.now();
+    if (now - this.hourStart > 3_600_000) { this.hourStart = now; this.sentThisHour = 0; }
+    if (++this.sentThisHour > this.maxPerHour && level !== 'critical') return;
+    const icon = level === 'critical' ? '🛑' : level === 'warn' ? '⚠️' : '•';
+    const msg = `${icon} [${this.prefix}] ${text}`.slice(0, 1900);
+    const p = this.deliver(msg).catch((err) => log.debug('alert delivery failed', { err: String(err) }));
+    this.pending.add(p);
+    void p.finally(() => this.pending.delete(p));
+  }
+
+  async flush() { await Promise.allSettled([...this.pending]); }
+
+  private async deliver(msg: string) {
+    const jobs: Promise<unknown>[] = [];
+    const post = (url: string, body: unknown) => this.fetchFn(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8_000),
+    }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+    // Discord reads "content", Slack reads "text"; each ignores the other field.
+    if (this.cfg.webhookUrl) jobs.push(post(this.cfg.webhookUrl, { content: msg, text: msg }));
+    if (this.cfg.telegramBotToken && this.cfg.telegramChatId) {
+      jobs.push(post(`https://api.telegram.org/bot${this.cfg.telegramBotToken}/sendMessage`, { chat_id: this.cfg.telegramChatId, text: msg, disable_web_page_preview: true }));
+    }
+    const results = await Promise.allSettled(jobs);
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+  }
+}

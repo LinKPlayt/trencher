@@ -6,7 +6,7 @@ export const safetyCfg: SafetyConfig = {
   maxSingleHolderPct: 10, minLpLockedPct: 90, maxRugcheckScoreNormalised: 40, maxInsiderNetworkPct: 10,
   maxRoundTripLossPct: 10, maxPriceImpactPct: 5, minHolders: 150,
   maxCreatorLaunches24h: 2, maxCreatorRugs: 0,
-  maxBundlePct: 10, maxInsiderHoldingPct: 15, maxClusterPct: 10, maxDevLinkedPct: 5, minMinutesToGraduate: 10, maxDevBuySol: 3,
+  maxBundlePct: 10, maxInsiderHoldingPct: 15, maxClusterPct: 10, maxDevLinkedPct: 5, minMinutesToGraduate: 10, maxDevBuySol: 3, onchainPrebuyCheck: true,
 };
 
 /** A token that passes every filter. Tests mutate copies of it. */

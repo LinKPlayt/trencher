@@ -1,3 +1,4 @@
+import type { AlertLevel } from './alerts.js';
 import type { Config } from './config.js';
 import type { Controls } from './control/controls.js';
 import { bestMarket, getPairsBatch, type DsPair } from './data/dexscreener.js';
@@ -35,6 +36,10 @@ export interface EngineDeps {
   reconcile?: () => Promise<void>;
   /** Batched market data (injectable for tests). */
   fetchPairs?: (mints: string[]) => Promise<Map<string, DsPair[]>>;
+  /** Last-moment on-chain check before a buy; returns reasons to refuse (empty = OK). Throwing also refuses. */
+  preBuyCheck?: (mint: string) => Promise<string[]>;
+  /** Push notifications (trades, rug exits, gate closing). */
+  alert?: (level: AlertLevel, text: string) => void;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -62,6 +67,8 @@ export interface EngineStatus {
   pnlToday: number;
   controls?: ReturnType<Controls['state']>;
   gate: { ok: boolean; reason: string };
+  /** Buys refused by the last-moment on-chain check. */
+  preBuyBlocked: number;
 }
 
 export class Engine {
@@ -72,6 +79,8 @@ export class Engine {
   /** Mints with a sell in progress - prevents a tick and a rug alert selling the same position twice. */
   private selling = new Set<string>();
   private fetchPairs: (mints: string[]) => Promise<Map<string, DsPair[]>>;
+  private lastGateReason = '';
+  private preBuyBlocked = 0;
 
   constructor(private d: EngineDeps) {
     this.fetchPairs = d.fetchPairs ?? getPairsBatch;
@@ -79,6 +88,7 @@ export class Engine {
       this.d.journal?.markRugged(r.mint);
       if (!this.d.portfolio.holds(r.mint)) return;
       log.warn(`RUG ALERT on held token ${r.mint} - emergency exit`, { creator: r.creator, liquidityPulledUsd: r.liquidityPulledUsd });
+      this.alert('critical', `Rug alert on held token ${this.d.portfolio.get(r.mint)?.symbol ?? r.mint} - emergency exit`);
       void this.exit(r.mint, 1, 'rug detected (RugCheck feed)');
     });
   }
@@ -110,6 +120,7 @@ export class Engine {
     if (this.ticks % STATUS_EVERY_TICKS === 1) this.logStatus();
 
     const gate = this.d.risk.canOpen(this.d.portfolio);
+    this.watchGate(gate);
     if (!gate.ok) {
       log.debug(`not opening new positions: ${gate.reason}`, this.summary());
       return;
@@ -209,8 +220,35 @@ export class Engine {
     return passed;
   }
 
+  /** Alerts when entries stop (kill switch, pause, daily loss limit, cooldown) and when they resume. */
+  private watchGate(gate: { ok: boolean; reason: string }) {
+    const key = gate.ok ? '' : gate.reason.replace(/[\d.]+/g, '#'); // ignore changing numbers (e.g. minutes left)
+    if (key === this.lastGateReason) return;
+    if (!gate.ok && !/max open positions|exposure|max entries/.test(gate.reason)) {
+      this.alert(/kill/.test(gate.reason) ? 'critical' : 'warn', `New entries stopped: ${gate.reason}`);
+    } else if (gate.ok && this.lastGateReason && !/max open positions|exposure|max entries/.test(this.lastGateReason)) {
+      this.alert('warn', 'New entries resumed');
+    }
+    this.lastGateReason = key;
+  }
+
+  private alert(level: AlertLevel, text: string) {
+    try { this.d.alert?.(level, text); } catch { /* alerts must never break trading */ }
+  }
+
   private async enter(pick: Decision, size: number, screened?: ScreenResult): Promise<boolean> {
     const { mint, symbol } = pick;
+    if (this.d.preBuyCheck) {
+      let problems: string[];
+      try { problems = await this.d.preBuyCheck(mint); } catch (err) { problems = [`on-chain check failed: ${String(err)}`]; }
+      if (problems.length) {
+        this.preBuyBlocked++;
+        log.warn(`pre-buy check blocked ${symbol}: ${problems.join('; ')}`, { mint });
+        // A real on-chain trap is permanent; an RPC failure is not.
+        if (!problems.every((x) => x.startsWith('on-chain check failed'))) this.d.hub.watchlist.drop(mint, `on-chain: ${problems[0]}`);
+        return false;
+      }
+    }
     try {
       const fill = await this.d.executor.buy(mint, size);
       if (fill.tokenAmountRaw <= 0n) throw new Error('buy returned no tokens');
@@ -222,6 +260,7 @@ export class Engine {
       });
       this.d.hub.watchlist.drop(mint, 'bought');
       log.info(`BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL`, { mint, conviction: +pick.conviction.toFixed(2), route: fill.route, sig: fill.signature, why: pick.rationale });
+      this.alert('trade', `BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL (conviction ${pick.conviction.toFixed(2)}) - ${pick.rationale.slice(0, 200)}`);
       return true;
     } catch (err) {
       log.warn(`buy failed ${symbol}`, { mint, err: String(err) });
@@ -257,6 +296,7 @@ export class Engine {
         if (failuresNow >= WRITE_OFF_AFTER_FAILURES && (!market || market.liquidityUsd < 100)) {
           const t = pf.writeOff(p.mint, 'no sell route and no pool');
           log.error(`WRITE-OFF ${p.symbol}: no sell route for ${failuresNow} ticks and no pool`, { pnlSol: +t.pnlSol.toFixed(4) });
+          this.alert('critical', `WRITE-OFF ${p.symbol}: no sell route and no pool (${t.pnlSol.toFixed(4)} SOL)`);
         }
       }
     }
@@ -279,6 +319,8 @@ export class Engine {
         // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
         if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
         log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +closed.pnlSol.toFixed(4), pnlPct: +closed.pnlPct.toFixed(1), sig: fill.signature });
+        const sign = closed.pnlSol >= 0 ? '+' : '';
+        this.alert(/rug|liquidity/.test(reason) ? 'warn' : 'trade', `SELL ${p.symbol}: ${reason} | ${sign}${closed.pnlSol.toFixed(4)} SOL (${sign}${closed.pnlPct.toFixed(1)}%)`);
       } else {
         if (tpLevel) pf.updateState(mint, { tpFilled: tpLevel, breakeven: p.state.breakeven || this.d.cfg.risk.breakevenAfterTp });
         log.info(`SELL ${(fraction * 100).toFixed(0)}% ${p.symbol} ${reason}`, { solReceived: +fill.solReceived.toFixed(4), sig: fill.signature });
@@ -286,6 +328,7 @@ export class Engine {
       return closed;
     } catch (err) {
       log.warn(`sell failed ${p.symbol} (${reason})`, { mint, err: String(err) });
+      if (fraction === 1 && /rug|kill|liquidity/.test(reason)) this.alert('critical', `Emergency sell FAILED for ${p.symbol} (${reason}): ${String(err).slice(0, 200)}`);
       return null;
     } finally {
       this.selling.delete(mint);
@@ -309,6 +352,7 @@ export class Engine {
       ...this.summary(),
       controls: this.d.controls?.state(),
       gate: this.d.risk.canOpen(this.d.portfolio),
+      preBuyBlocked: this.preBuyBlocked,
     };
   }
 

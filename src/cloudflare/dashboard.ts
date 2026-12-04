@@ -83,6 +83,7 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
       <section><h2>Closed trades</h2><div class="scroll"><table id="trades"></table></div></section>
       <section><h2>Performance (30 days)</h2><div id="perf"></div></section>
     </div>
+    <section><h2>Go-live readiness <span id="readyPill" class="pill"></span></h2><p class="hint">Advisory checklist from the last 30 days of the journal. Don't fund a live wallet until every row passes, then start at the smallest size.</p><div class="scroll"><table id="readiness"></table></div></section>
     <div class="grid2">
       <section><h2>Shadow outcomes</h2><p class="hint">What every screened token did afterwards, traded or not. "Rugged" = pool pulled or -90%.</p><div class="scroll"><table id="shadow"></table></div></section>
       <section><h2>Filter quality</h2><p class="hint">For tokens each hard filter rejected: share that later rugged (good) vs. went 2x anyway (cost).</p><div class="scroll"><table id="filters"></table></div></section>
@@ -164,6 +165,7 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
     if (c.killed) notes.push('KILL SWITCH engaged (' + (c.reason || 'operator') + '). Positions are being sold; press Reset to trade again.');
     else if (c.paused) notes.push('Paused (' + (c.reason || 'operator') + '): no new entries, open positions still managed.');
     if (!e.gate.ok && !c.paused) notes.push('Entries blocked: ' + e.gate.reason);
+    if (e.preBuyBlocked) notes.push('On-chain pre-buy check has refused ' + e.preBuyBlocked + ' buy(s) since start.');
     if (!st.started) notes.push('Engine not started yet: it starts on the next cron run, or any API call to /api/ensure.');
     $('banner').hidden = notes.length === 0;
     $('banner').textContent = notes.join(' ');
@@ -190,9 +192,14 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
       trades.map((x) => [x.symbol, ago(x.closedAt) + ' ago', fmt(x.costSol), fmt(x.proceedsSol), signed(x.pnlPct, 1, '%'), x.reason]), 'No closed trades yet.');
 
     $('perf').replaceChildren(
-      el('p', null, 'Average ', signed(t.avgPnlPct, 1, '%'), ', median ', signed(t.medianPnlPct, 1, '%'), ', best ', signed(t.bestPct, 1, '%'), ', worst ', signed(t.worstPct, 1, '%'), ', average hold ' + t.avgHoldMinutes + ' min.'),
+      el('p', null, 'Average ', signed(t.avgPnlPct, 1, '%'), ', median ', signed(t.medianPnlPct, 1, '%'), ', best ', signed(t.bestPct, 1, '%'), ', worst ', signed(t.worstPct, 1, '%'), ', average hold ' + t.avgHoldMinutes + ' min, max drawdown ' + fmt(t.maxDrawdownSol, 4) + ' SOL.'),
       (() => { const n = el('table'); table(n, [['Exit reason'], ['Trades', 1], ['PnL', 1]], t.byExitReason.map((r) => [r.reason, String(r.n), signed(r.pnlSol, 4, ' SOL')]), 'No exits yet.'); return n; })(),
     );
+
+    const rd = report.readiness;
+    $('readyPill').textContent = rd.ready ? 'ready' : 'not ready';
+    table($('readiness'), [['Check'], ['Status'], ['Detail', 0, 1]],
+      rd.checks.map((c) => [c.id.replace(/_/g, ' '), el('span', { class: c.ok ? 'good' : 'bad' }, c.ok ? '\u2713 pass' : '\u2717 not yet'), c.detail]), '');
 
     const g = report.shadow;
     const pctCell = (x) => (x == null ? '-' : x + '%');

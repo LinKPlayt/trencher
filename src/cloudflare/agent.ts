@@ -1,3 +1,4 @@
+import { Alerter } from '../alerts.js';
 import { createApp, type App } from '../app.js';
 import { loadConfig } from '../config.js';
 import { setWebSocketFactory } from '../discovery/ws.js';
@@ -38,6 +39,11 @@ export class TraderAgent {
         // Keep the object up so the dashboard can show what is wrong (e.g. missing live-mode secrets).
         this.startError = String(err);
         log.error('trader failed to initialise', { err: this.startError });
+        try {
+          const a = new Alerter(loadConfig(env).alerts);
+          a.send('critical', `Trader failed to start: ${this.startError}`);
+          await a.flush();
+        } catch { /* config itself is invalid - nothing to alert with */ }
       }
     });
   }
@@ -69,6 +75,7 @@ export class TraderAgent {
       log.error('tick failed', { err: String(err) });
     } finally {
       this.app.discovery.hub.flush();
+      await this.app.alerter.flush();
     }
   }
 
@@ -109,7 +116,12 @@ export class TraderAgent {
       switch (body.action) {
         case 'pause': c.pause(body.reason); break;
         case 'resume': c.resume(); break;
-        case 'kill': c.kill(body.reason); this.ctx.waitUntil(app.engine.exitAll(`kill switch (${body.reason ?? 'dashboard'})`)); break;
+        case 'kill': {
+          c.kill(body.reason);
+          app.alerter.send('critical', `Kill switch engaged from dashboard (${body.reason ?? 'no reason'}) - exiting all positions`);
+          this.ctx.waitUntil(app.engine.exitAll(`kill switch (${body.reason ?? 'dashboard'})`).finally(() => app.alerter.flush()));
+          break;
+        }
         case 'reset': c.reset(); break;
         case 'sell': {
           if (!body.mint || !app.portfolio.holds(body.mint)) return json({ error: 'not holding that mint' }, 400);
