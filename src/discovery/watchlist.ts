@@ -1,0 +1,170 @@
+import type { FilterResult } from '../types.js';
+import type { LaunchEvent, SourceId } from './types.js';
+
+export type WatchState = 'curve' | 'queued' | 'dropped';
+
+export interface WatchEntry {
+  mint: string;
+  symbol?: string;
+  name?: string;
+  platform: string;
+  creator?: string;
+  devBuySol?: number;
+  tokenProgram?: string;
+  pool?: string;
+  launchedAt?: number;
+  graduatedAt?: number;
+  listedAt?: number;
+  firstSeenAt: number;
+  sources: SourceId[];
+  state: WatchState;
+  nextCheckAt: number;
+  checks: number;
+  lastReason?: string;
+}
+
+export interface WatchlistOpts {
+  /** Screen tokens while still on the bonding curve (default false: wait for graduation/listing). */
+  entryOnBondingCurve: boolean;
+  /** A pair must be at least this old before the first check (mirrors the token_age filter). */
+  minAgeMs: number;
+  /** Stop watching after this age. */
+  maxAgeMs: number;
+  /** Max entries kept; oldest bonding-curve entries are evicted first. */
+  maxEntries: number;
+  maxChecks: number;
+}
+
+/**
+ * Filters whose failure is effectively permanent for a token. Everything else
+ * (age, liquidity, holders, RugCheck "danger" items like low liquidity) can improve - retry later.
+ */
+export const PERMANENT_FAILURES = new Set([
+  'not_rugged', 'mint_authority', 'freeze_authority', 'token_extensions', 'serial_creator',
+]);
+
+const BACKOFF_BASE_MS = 2 * 60_000;
+const BACKOFF_MAX_MS = 30 * 60_000;
+
+export class Watchlist {
+  private entries = new Map<string, WatchEntry>();
+
+  constructor(private o: WatchlistOpts) {}
+
+  get(mint: string) { return this.entries.get(mint); }
+  get size() { return this.entries.size; }
+
+  /** Merges a discovery event. Returns the entry and whether this mint was new. */
+  ingest(e: LaunchEvent): { entry: WatchEntry; isNew: boolean } {
+    const at = e.eventAt ?? e.detectedAt;
+    let entry = this.entries.get(e.mint);
+    const isNew = !entry;
+    if (!entry) {
+      entry = { mint: e.mint, platform: e.platform, firstSeenAt: e.detectedAt, sources: [], state: 'curve', nextCheckAt: Infinity, checks: 0 };
+      this.entries.set(e.mint, entry);
+      this.evictIfFull();
+    }
+    if (!entry.sources.includes(e.source)) entry.sources.push(e.source);
+    entry.symbol ??= e.symbol;
+    entry.name ??= e.name;
+    entry.creator ??= e.creator;
+    entry.devBuySol ??= e.devBuySol;
+    entry.tokenProgram ??= e.tokenProgram;
+    entry.pool ??= e.pool;
+    if (entry.platform === 'dexscreener' && e.platform !== 'dexscreener') entry.platform = e.platform;
+    if (entry.state === 'dropped') return { entry, isNew };
+
+    switch (e.kind) {
+      case 'launch':
+        entry.launchedAt ??= at;
+        if (this.o.entryOnBondingCurve) this.queue(entry, at + this.o.minAgeMs);
+        break;
+      case 'graduation':
+        entry.graduatedAt ??= at;
+        // The AMM pool is brand new: wait out the post-migration dump before the first check.
+        this.queue(entry, entry.graduatedAt + this.o.minAgeMs);
+        break;
+      case 'listing':
+        entry.listedAt ??= at;
+        this.queue(entry, e.detectedAt);
+        break;
+    }
+    return { entry, isNew };
+  }
+
+  private queue(entry: WatchEntry, at: number) {
+    if (entry.state === 'queued') { entry.nextCheckAt = Math.min(entry.nextCheckAt, at); return; }
+    entry.state = 'queued';
+    entry.nextCheckAt = at;
+  }
+
+  /** Queued entries whose check time has come. Graduations first (best entries), then oldest-due. */
+  due(now = Date.now(), limit = 30): WatchEntry[] {
+    const out: WatchEntry[] = [];
+    for (const e of this.entries.values()) if (e.state === 'queued' && e.nextCheckAt <= now) out.push(e);
+    const grad = (e: WatchEntry) => (e.graduatedAt !== undefined ? 1 : 0);
+    out.sort((a, b) => grad(b) - grad(a) || a.nextCheckAt - b.nextCheckAt);
+    return out.slice(0, limit);
+  }
+
+  /** Record a screening outcome and decide what happens next. */
+  recordCheck(mint: string, failed: FilterResult[], now = Date.now()): WatchState {
+    const e = this.entries.get(mint);
+    if (!e) return 'dropped';
+    e.checks++;
+    const hardFails = failed.filter((f) => f.severity === 'hard');
+    e.lastReason = hardFails.map((f) => f.id).join(',') || 'passed';
+    const origin = e.graduatedAt ?? e.listedAt ?? e.launchedAt ?? e.firstSeenAt;
+
+    if (hardFails.some((f) => PERMANENT_FAILURES.has(f.id))) return this.drop(e, `permanent: ${e.lastReason}`);
+    if (now - origin > this.o.maxAgeMs) return this.drop(e, 'too old');
+    if (e.checks >= this.o.maxChecks) return this.drop(e, 'max checks');
+
+    // Passed-but-not-bought and transient failures both get re-checked with backoff.
+    e.nextCheckAt = now + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (e.checks - 1));
+    return e.state;
+  }
+
+  /** Stop watching (e.g. we bought it, or it failed permanently). */
+  drop(e: WatchEntry | string, reason: string): WatchState {
+    const entry = typeof e === 'string' ? this.entries.get(e) : e;
+    if (!entry) return 'dropped';
+    entry.state = 'dropped';
+    entry.lastReason = reason;
+    entry.nextCheckAt = Infinity;
+    return 'dropped';
+  }
+
+  /** Allow a dropped/curve token to be screened again at `at` (e.g. after a re-entry cooldown). */
+  requeue(mint: string, at: number) {
+    const e = this.entries.get(mint);
+    if (!e) return;
+    e.state = 'queued';
+    e.nextCheckAt = at;
+    e.checks = 0;
+  }
+
+  /** Remove stale entries. */
+  prune(now = Date.now()) {
+    for (const [m, e] of this.entries) {
+      const origin = e.graduatedAt ?? e.listedAt ?? e.launchedAt ?? e.firstSeenAt;
+      if (now - origin > this.o.maxAgeMs && e.state !== 'queued') this.entries.delete(m);
+    }
+  }
+
+  counts() {
+    const c = { curve: 0, queued: 0, dropped: 0, graduated: 0 };
+    for (const e of this.entries.values()) { c[e.state]++; if (e.graduatedAt !== undefined) c.graduated++; }
+    return c;
+  }
+
+  private evictIfFull() {
+    if (this.entries.size <= this.o.maxEntries) return;
+    // Map preserves insertion order: evict the oldest non-queued entries first.
+    for (const [m, e] of this.entries) {
+      if (e.state !== 'queued') { this.entries.delete(m); if (this.entries.size <= this.o.maxEntries) return; }
+    }
+    const first = this.entries.keys().next().value;
+    if (first) this.entries.delete(first);
+  }
+}

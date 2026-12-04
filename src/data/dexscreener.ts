@@ -3,7 +3,7 @@ import type { MarketData } from '../types.js';
 
 const BASE = 'https://api.dexscreener.com';
 
-interface DsPair {
+export interface DsPair {
   chainId: string;
   dexId: string;
   pairAddress: string;
@@ -42,6 +42,17 @@ export async function discoverNewSolanaTokens(): Promise<string[]> {
 export async function getPairs(mint: string): Promise<DsPair[]> {
   const pairs = await getJson<DsPair[]>(`${BASE}/tokens/v1/solana/${mint}`);
   return Array.isArray(pairs) ? pairs : [];
+}
+
+/** Pairs for up to 30 mints in one request. Returns mint -> pairs where the mint is the base token. */
+export async function getPairsBatch(mints: string[]): Promise<Map<string, DsPair[]>> {
+  const out = new Map<string, DsPair[]>(mints.map((m) => [m, []]));
+  for (let i = 0; i < mints.length; i += 30) {
+    const chunk = mints.slice(i, i + 30);
+    const pairs = await getJson<DsPair[]>(`${BASE}/tokens/v1/solana/${chunk.join(',')}`);
+    for (const p of Array.isArray(pairs) ? pairs : []) out.get(p.baseToken.address)?.push(p);
+  }
+  return out;
 }
 
 /** Picks the deepest-liquidity pair where `mint` is the base token. */

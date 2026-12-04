@@ -17,8 +17,12 @@ Goal: a complete, safe loop end to end, with no funds at risk.
 **Exit criteria:** run paper mode for several days, then review rejected and accepted tokens by hand to tune thresholds.
 
 ## Phase 2: Stronger rug defence and data
-- Real-time discovery: subscribe to pump.fun / Raydium / Meteora pool creation over WebSocket (Helius or PumpPortal) instead of polling DexScreener
-- Graduation tracking for pump.fun (bonding curve → AMM migration), a common entry point
+- [x] **Real-time discovery** ([DISCOVERY.md](DISCOVERY.md)): PumpPortal WS + trustless pump.fun log decoding over RPC WS + DexScreener; cross-source dedupe; auto-reconnect
+- [x] **Graduation tracking** (bonding curve → PumpSwap migration) as the main entry point
+- [x] Watchlist with batched pre-screening, permanent/transient failure classification and backoff
+- [x] Launch-context filters: serial creator (hard), graduation speed, dev buy
+- [ ] More launchpads / AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium/Meteora pool creation
+- [ ] Persist watchlist + creator registry across restarts; seed creator history from RugCheck `creatorTokens`
 - Dev / creator reputation (previous launches, rug history), bundle and sniper detection, wallet funding clusters
 - Confirm mint/freeze authorities directly on-chain via RPC; a second independent security API
 - Full `simulateTransaction` honeypot test (buy + sell)
@@ -46,7 +50,8 @@ Goal: a complete, safe loop end to end, with no funds at risk.
 - Deployment: a long-running service with health checks and auto-restart
 
 ## Known baseline limitations
-- Discovery uses DexScreener profiles/boosts. These are paid listings, so the feed is biased and lags new launches (fixed in Phase 2).
-- The re-entry cooldown and rejection cache are in memory and reset on restart.
+- Real-time sources cover pump.fun only. Other launchpads arrive only via DexScreener listings.
+- The watchlist, creator counts and re-entry cooldown are in memory and reset on restart.
+- The `chain` source on the public RPC drops the connection now and then (it auto-reconnects). Use a private RPC for production.
 - Paper fills assume the quoted price with no extra slippage, plus a flat 0.0005 SOL fee per transaction.
 - RugCheck's public API is rate-limited. Heavy use will need an API key.

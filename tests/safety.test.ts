@@ -61,3 +61,30 @@ describe('safety filters', () => {
     expect(v.score).toBe(70);
   });
 });
+
+describe('launch-context filters', () => {
+  const launch = { platform: 'pump.fun', creator: 'Dev', launchedAt: 0, graduatedAt: 60 * 60_000, devBuySol: 0.5, creatorLaunches24h: 1 };
+
+  it('pass for a normal launch', () => {
+    const t = goodToken(); t.launch = { ...launch };
+    expect(evaluate(t, safetyCfg).score).toBe(100);
+  });
+
+  it('hard-rejects serial creators', () => {
+    const t = goodToken(); t.launch = { ...launch, creatorLaunches24h: 5 };
+    expect(failedIds(t)).toContain('serial_creator');
+    expect(evaluate(t, safetyCfg).safe).toBe(false);
+  });
+
+  it('soft-flags instant graduation and big dev buys', () => {
+    const t = goodToken(); t.launch = { ...launch, graduatedAt: 2 * 60_000, devBuySol: 20 };
+    const v = evaluate(t, safetyCfg);
+    expect(v.safe).toBe(true);
+    expect(failedIds(t)).toEqual(expect.arrayContaining(['graduation_speed', 'dev_buy']));
+    expect(v.score).toBe(70);
+  });
+
+  it('does not penalise tokens without launch data', () => {
+    expect(evaluate(goodToken(), safetyCfg).score).toBe(100);
+  });
+});

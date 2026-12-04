@@ -14,7 +14,8 @@
     "check": "tsx src/cli/check.ts",
     "wallet:new": "tsx src/cli/newWallet.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "watch": "tsx src/cli/watch.ts"
   },
   "dependencies": {
     "@solana/web3.js": "^3.2.1",

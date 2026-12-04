@@ -10,6 +10,8 @@ log.info('trencher starting', {
   onChainSol: bal,
   paperCash: app.portfolio.cashSol,
   strategy: app.strategy.name,
+  discovery: app.config.discovery.sources,
+  entryOnBondingCurve: app.config.discovery.entryOnBondingCurve,
   positionSizeSol: app.config.risk.positionSizeSol,
 });
 

@@ -29,8 +29,18 @@ const schema = z.object({
   MAX_ROUNDTRIP_LOSS_PCT: num(10),
   MAX_PRICE_IMPACT_PCT: num(5),
   MIN_HOLDERS: num(150),
+  MAX_CREATOR_LAUNCHES_24H: num(2),
+  MIN_MINUTES_TO_GRADUATE: num(10),
+  MAX_DEV_BUY_SOL: num(3),
 
-  LOOP_INTERVAL_SECONDS: num(30),
+  DISCOVERY_SOURCES: z.string().default('pumpportal,chain,dexscreener'),
+  PUMPPORTAL_WS_URL: z.string().default('wss://pumpportal.fun/api/data'),
+  RPC_WS_URL: z.string().optional(),
+  ENTRY_ON_BONDING_CURVE: z.enum(['true', 'false']).default('false'),
+  WATCHLIST_MAX_ENTRIES: num(50_000),
+  MAX_SCREENS_PER_TICK: num(6),
+
+  LOOP_INTERVAL_SECONDS: num(15),
   JUPITER_API_URL: z.string().url().default('https://lite-api.jup.ag/swap/v1'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 });
@@ -71,6 +81,17 @@ export const config = {
     maxRoundTripLossPct: parsed.MAX_ROUNDTRIP_LOSS_PCT,
     maxPriceImpactPct: parsed.MAX_PRICE_IMPACT_PCT,
     minHolders: parsed.MIN_HOLDERS,
+    maxCreatorLaunches24h: parsed.MAX_CREATOR_LAUNCHES_24H,
+    minMinutesToGraduate: parsed.MIN_MINUTES_TO_GRADUATE,
+    maxDevBuySol: parsed.MAX_DEV_BUY_SOL,
+  },
+  discovery: {
+    sources: parsed.DISCOVERY_SOURCES.split(',').map((x) => x.trim()).filter(Boolean),
+    pumpPortalWsUrl: parsed.PUMPPORTAL_WS_URL,
+    rpcWsUrl: parsed.RPC_WS_URL ?? parsed.RPC_URL.replace(/^http/, 'ws'),
+    entryOnBondingCurve: parsed.ENTRY_ON_BONDING_CURVE === 'true',
+    watchlistMaxEntries: parsed.WATCHLIST_MAX_ENTRIES,
+    maxScreensPerTick: parsed.MAX_SCREENS_PER_TICK,
   },
   engine: {
     loopIntervalSeconds: parsed.LOOP_INTERVAL_SECONDS,

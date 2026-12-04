@@ -14,6 +14,16 @@ These filters cover the rug-pull checks most widely recommended by the Solana co
 | `min_liquidity` | hard | Pool liquidity in USD. Thin pools can be drained or manipulated. | ≥ $10k |
 | `token_age` | hard | Skips the first minutes (snipers and bundles dumping) and anything stale. | 10 min – 72 h |
 
+## Stage 1b: Launch context (real-time discovery, free)
+
+| id | type | check | default |
+|---|---|---|---|
+| `serial_creator` | hard | Creator launched too many tokens in 24 h (serial rugger). Passes if the creator is unknown. | ≤ 2 |
+| `graduation_speed` | soft | Bonding curve filled suspiciously fast (bundled or botted). | ≥ 10 min |
+| `dev_buy` | soft | Large creator buy at launch, meaning a big bag ready to dump. | ≤ 3 SOL |
+
+See [DISCOVERY.md](DISCOVERY.md) for how launch data is collected.
+
 ## Stage 2: Contract and holders (RugCheck report)
 
 | id | type | check | default |
@@ -48,7 +58,7 @@ Gets a Jupiter quote for **SOL → token** at our position size, then a quote fo
 
 ## Planned additions (Phase 2)
 
-- Dev wallet history: how many tokens this creator launched before, and how many rugged.
+- Dev wallet history beyond our own observation window: earlier launches and how many rugged (RugCheck `creatorTokens`, on-chain history).
 - Bundle and sniper detection from first-block buyers. Wallet funding graph (same funder → sybil).
 - On-chain verification of authorities via RPC, so a stale RugCheck cache can't fool us.
 - A second independent risk source (e.g. GoPlus / SolSniffer / Birdeye security) with cross-checking.

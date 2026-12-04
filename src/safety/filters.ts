@@ -134,6 +134,28 @@ export const organicActivity: Filter = (t) => {
 export const hasSocials: Filter = (t) =>
   soft('socials', !!t.market && (t.market.hasSocials || t.market.hasWebsite), t.market?.hasSocials ? 'has socials' : 'no socials/website');
 
+// ---------- Launch context (real-time discovery) ----------
+
+export const serialCreator: Filter = (t, c) => {
+  const n = t.launch?.creatorLaunches24h;
+  if (n === undefined || !t.launch?.creator) return hard('serial_creator', true, 'creator unknown (no launch data)');
+  return hard('serial_creator', n <= c.maxCreatorLaunches24h, `creator launched ${n} tokens in 24h (max ${c.maxCreatorLaunches24h})`);
+};
+
+export const graduationSpeed: Filter = (t, c) => {
+  const l = t.launch;
+  if (l?.launchedAt === undefined || l.graduatedAt === undefined) return soft('graduation_speed', true, 'n/a');
+  const mins = (l.graduatedAt - l.launchedAt) / 60_000;
+  // Filling the curve in a couple of minutes is almost always bundled / botted supply.
+  return soft('graduation_speed', mins >= c.minMinutesToGraduate, `graduated in ${mins.toFixed(1)}m (min ${c.minMinutesToGraduate}m)`);
+};
+
+export const devBuy: Filter = (t, c) => {
+  const sol = t.launch?.devBuySol;
+  if (sol === undefined) return soft('dev_buy', true, 'n/a');
+  return soft('dev_buy', sol <= c.maxDevBuySol, `dev bought ${sol.toFixed(2)} SOL at launch (max ${c.maxDevBuySol})`);
+};
+
 // ---------- Tradability (honeypot simulation) ----------
 
 export const sellable: Filter = (t) =>
@@ -157,6 +179,7 @@ export const priceImpact: Filter = (t, c) => {
 /** Cheap filters that only need DexScreener data - run first to avoid wasting API calls. */
 export const MARKET_FILTERS: Filter[] = [minLiquidity, tokenAge];
 
+
 /** Filters needing RugCheck. */
 export const RISK_FILTERS: Filter[] = [
   notRugged, mintAuthorityRevoked, freezeAuthorityRevoked, noDangerousExtensions, noDangerRisks,
@@ -164,7 +187,10 @@ export const RISK_FILTERS: Filter[] = [
   metadataImmutable, creatorHoldings, organicActivity, hasSocials,
 ];
 
+/** Filters needing launch context only (no API calls). Run with the market stage. */
+export const LAUNCH_FILTERS: Filter[] = [serialCreator, graduationSpeed, devBuy];
+
 /** Filters needing the Jupiter round-trip simulation. */
 export const TRADE_FILTERS: Filter[] = [sellable, roundTripLoss, priceImpact];
 
-export const ALL_FILTERS: Filter[] = [...MARKET_FILTERS, ...RISK_FILTERS, ...TRADE_FILTERS];
+export const ALL_FILTERS: Filter[] = [...MARKET_FILTERS, ...LAUNCH_FILTERS, ...RISK_FILTERS, ...TRADE_FILTERS];

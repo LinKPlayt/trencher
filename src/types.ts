@@ -9,7 +9,19 @@ export interface TokenSnapshot {
   risk?: RiskData;
   /** Round-trip swap simulation, from Jupiter quotes. */
   tradability?: TradabilityData;
+  /** Launch context from real-time discovery (absent for aggregator-only sightings). */
+  launch?: LaunchInfo;
   fetchedAt: number;
+}
+
+export interface LaunchInfo {
+  platform: string;
+  creator?: string;
+  launchedAt?: number;
+  graduatedAt?: number;
+  devBuySol?: number;
+  /** Launches by this creator in the last 24h that WE observed (lower bound). */
+  creatorLaunches24h?: number;
 }
 
 export interface MarketData {

@@ -1,6 +1,7 @@
 import { Connection } from '@solana/web3.js';
 import { config } from './config.js';
 import { JupiterClient } from './data/jupiter.js';
+import { createDiscovery } from './discovery/index.js';
 import { Engine } from './engine.js';
 import { createLiveExecutor } from './execution/live.js';
 import { PaperExecutor } from './execution/paper.js';
@@ -19,6 +20,7 @@ export async function bootstrap() {
   const portfolio = new Portfolio(`data/${config.mode}-portfolio.json`, config.wallet.paperStartingSol);
   const risk = new RiskManager(config.risk);
   const strategy = new MomentumStrategy();
-  const engine = new Engine({ cfg: config, jup, executor, portfolio, risk, strategy });
-  return { config, connection, wallet, jup, executor, portfolio, risk, strategy, engine };
+  const hub = createDiscovery(config);
+  const engine = new Engine({ cfg: config, jup, executor, portfolio, risk, strategy, hub });
+  return { config, connection, wallet, jup, executor, portfolio, risk, strategy, hub, engine };
 }
