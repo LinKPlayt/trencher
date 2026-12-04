@@ -8,7 +8,10 @@ import { withCreatorIntel } from '../src/discovery/launchInfo.js';
 import { parseRug, SseParser } from '../src/discovery/rugFeed.js';
 import type { LaunchEvent } from '../src/discovery/types.js';
 import { Watchlist } from '../src/discovery/watchlist.js';
+import { createRequire } from 'node:module';
 import { openDb } from '../src/store/db.js';
+import { MIGRATIONS, SCHEMA_VERSION } from '../src/store/schema.js';
+import { schemaVersion } from '../src/store/sql.js';
 import { WatchlistStore } from '../src/store/watchlistStore.js';
 
 const MIN = 60_000;
@@ -26,7 +29,19 @@ describe('SQLite store', () => {
     const path = tmpDb();
     openDb(path).close();
     const db = openDb(path);
-    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(2);
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+  });
+
+  it('upgrades a database created before the _meta table (PRAGMA user_version 2)', () => {
+    const path = tmpDb();
+    const raw = new (createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path);
+    raw.exec(MIGRATIONS[1]! + MIGRATIONS[2]! + 'PRAGMA user_version = 2;');
+    raw.exec("INSERT INTO rugs (mint, rugged_at, many_rugged, source) VALUES ('R', 1, 0, 'rugcheck-feed')");
+    raw.close();
+    const db = openDb(path);
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM rugs')!.n).toBe(1); // data kept
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM positions')!.n).toBe(0); // v3 tables exist
   });
 });
 

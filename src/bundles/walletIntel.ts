@@ -1,6 +1,6 @@
 import type { SolanaRpc } from '../data/rpc.js';
 import { log } from '../logger.js';
-import type { DatabaseSync } from '../store/db.js';
+import type { Sql } from '../store/sql.js';
 
 /** Signatures fetched per wallet. A wallet with fewer total txs is "fresh" and its funder is resolvable. */
 export const SIG_LIMIT = 100;
@@ -58,24 +58,21 @@ export function findFunder(tx: ParsedTx, wallet: string): { funder: string; lamp
 /** Resolves and caches wallet funding sources over RPC. */
 export class WalletIntel {
   private cache = new Map<string, WalletFunding>();
-  private get?: ReturnType<DatabaseSync['prepare']>;
-  private put?: ReturnType<DatabaseSync['prepare']>;
   private inflight = new Map<string, Promise<WalletFunding | null>>();
 
-  constructor(private rpc: SolanaRpc, db?: DatabaseSync, private concurrency = 4) {
-    if (!db) return;
-    this.get = db.prepare('SELECT * FROM wallets WHERE address = ?');
-    this.put = db.prepare(`INSERT INTO wallets (address, funder, funded_at, funded_lamports, tx_count, first_seen_at, checked_at)
+  constructor(private rpc: SolanaRpc, private db?: Sql, private concurrency = 4) {}
+
+  private static PUT = `INSERT INTO wallets (address, funder, funded_at, funded_lamports, tx_count, first_seen_at, checked_at)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(address) DO UPDATE SET
         funder = COALESCE(wallets.funder, excluded.funder), funded_at = COALESCE(wallets.funded_at, excluded.funded_at),
         funded_lamports = COALESCE(wallets.funded_lamports, excluded.funded_lamports),
-        tx_count = excluded.tx_count, first_seen_at = COALESCE(wallets.first_seen_at, excluded.first_seen_at), checked_at = excluded.checked_at`);
-  }
+        tx_count = excluded.tx_count, first_seen_at = COALESCE(wallets.first_seen_at, excluded.first_seen_at), checked_at = excluded.checked_at`;
 
   private cached(address: string, now: number): WalletFunding | undefined {
     let f = this.cache.get(address);
-    if (!f && this.get) {
-      const r = this.get.get(address) as { funder: string | null; funded_at: number | null; funded_lamports: number | null; tx_count: number; first_seen_at: number | null; checked_at: number } | undefined;
+    if (!f && this.db) {
+      const r = this.db.get<{ funder: string | null; funded_at: number | null; funded_lamports: number | null; tx_count: number; first_seen_at: number | null; checked_at: number }>(
+        'SELECT * FROM wallets WHERE address = ?', address);
       if (r) {
         f = { address, funder: r.funder, fundedAt: r.funded_at ?? undefined, fundedLamports: r.funded_lamports ?? undefined, txCount: r.tx_count, firstSeenAt: r.first_seen_at ?? undefined, checkedAt: r.checked_at };
         this.cache.set(address, f);
@@ -130,7 +127,7 @@ export class WalletIntel {
         if (found) { f.funder = found.funder; f.fundedLamports = found.lamports; f.fundedAt = f.firstSeenAt; }
       }
       this.cache.set(address, f);
-      this.put?.run(address, f.funder, f.fundedAt ?? null, f.fundedLamports ?? null, f.txCount, f.firstSeenAt ?? null, now);
+      this.db?.run(WalletIntel.PUT, address, f.funder, f.fundedAt ?? null, f.fundedLamports ?? null, f.txCount, f.firstSeenAt ?? null, now);
       return f;
     } catch (err) {
       log.debug('wallet funding lookup failed', { address, err: String(err) });

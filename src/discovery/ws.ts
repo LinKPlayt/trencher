@@ -1,6 +1,22 @@
 import { log } from '../logger.js';
+import { type Timer, unref } from '../timers.js';
 
 const STABLE_AFTER_MS = 60_000;
+
+/** The subset of the WebSocket API we use, so a runtime can supply its own client. */
+export interface WebSocketLike {
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  onclose: ((ev: unknown) => void) | null;
+  send(data: string): void;
+  close(): void;
+}
+export type WebSocketFactory = (url: string) => WebSocketLike;
+
+let factory: WebSocketFactory = (url) => new WebSocket(url) as unknown as WebSocketLike;
+/** Override how outbound WebSockets are opened (Cloudflare uses fetch + Upgrade). */
+export function setWebSocketFactory(f: WebSocketFactory) { factory = f; }
 
 export interface ReconnectingWsOpts {
   url: string;
@@ -13,15 +29,15 @@ export interface ReconnectingWsOpts {
   maxBackoffMs?: number;
 }
 
-/** WebSocket that reconnects with exponential backoff and detects silent stalls. Uses Node's global WebSocket. */
+/** WebSocket that reconnects with exponential backoff and detects silent stalls. */
 export class ReconnectingWs {
-  private ws: WebSocket | null = null;
+  private ws: WebSocketLike | null = null;
   private stopped = false;
   private attempt = 0;
   private connectedAt = 0;
   private lastMsgAt = 0;
-  private watchdog: NodeJS.Timeout | null = null;
-  private retryTimer: NodeJS.Timeout | null = null;
+  private watchdog: Timer | null = null;
+  private retryTimer: Timer | null = null;
   connected = false;
   reconnects = 0;
   lastError?: string;
@@ -38,7 +54,7 @@ export class ReconnectingWs {
         this.ws?.close();
       }
     }, Math.min(stale, 10_000));
-    this.watchdog.unref();
+    unref(this.watchdog);
   }
 
   stop() {
@@ -49,7 +65,7 @@ export class ReconnectingWs {
   }
 
   private connect() {
-    const ws = new WebSocket(this.o.url);
+    const ws = factory(this.o.url);
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
@@ -62,7 +78,7 @@ export class ReconnectingWs {
       this.lastMsgAt = Date.now();
       try { this.o.onMessage(String(e.data)); } catch (err) { log.debug(`${this.o.name}: bad message`, { err: String(err) }); }
     };
-    ws.onerror = (e) => { this.lastError = (e as ErrorEvent).message ?? 'socket error'; };
+    ws.onerror = (e) => { this.lastError = (e as { message?: string }).message ?? 'socket error'; };
     ws.onclose = () => {
       const was = this.connected;
       this.connected = false;
@@ -73,7 +89,7 @@ export class ReconnectingWs {
       const delay = Math.min(this.o.maxBackoffMs ?? 30_000, 1_000 * 2 ** this.attempt++);
       log.warn(`${this.o.name}: disconnected${was ? '' : ' (connect failed)'}, retry in ${delay / 1000}s`, { err: this.lastError });
       this.retryTimer = setTimeout(() => this.connect(), delay);
-      this.retryTimer.unref();
+      unref(this.retryTimer);
     };
   }
 }

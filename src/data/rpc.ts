@@ -1,5 +1,12 @@
 import { sleep } from './http.js';
 
+/** A JSON-RPC error response (carries the RPC error code, e.g. -32007 for a skipped slot). */
+export class RpcError extends Error {
+  constructor(readonly method: string, readonly code: number, message: string) {
+    super(`RPC ${method}: ${message}`);
+  }
+}
+
 /**
  * Minimal Solana JSON-RPC client with a requests-per-second limiter and 429 backoff.
  * Used for wallet-history lookups (funding analysis); kept separate from web3.js so the
@@ -12,7 +19,7 @@ export class SolanaRpc {
 
   rateLimited = 0;
 
-  constructor(private url: string, private maxRps = 4, private timeoutMs = 15_000) {}
+  constructor(readonly url: string, private maxRps = 4, private timeoutMs = 15_000) {}
 
   /** A 429 means the whole client is over budget: push every caller's next slot back, not just this one's. */
   private cooldown(ms: number) {
@@ -41,7 +48,7 @@ export class SolanaRpc {
       const body = (await res.json()) as { result?: T; error?: { code: number; message: string } };
       if (body.error) {
         if (body.error.code === 429 && attempt < 5) { this.cooldown(1000 * 2 ** attempt); continue; }
-        throw new Error(`RPC ${method}: ${body.error.message}`);
+        throw new RpcError(method, body.error.code, body.error.message);
       }
       return body.result as T;
     }

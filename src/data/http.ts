@@ -5,6 +5,9 @@ export interface FetchOpts {
   timeoutMs?: number;
   retries?: number;
   minIntervalMs?: number;
+  headers?: Record<string, string>;
+  /** JSON body: sends a POST. */
+  body?: unknown;
 }
 
 export class HttpError extends Error {
@@ -25,7 +28,13 @@ export async function getJson<T>(url: string, opts: FetchOpts = {}): Promise<T> 
     try {
       const res = await fetch(url, {
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { accept: 'application/json', 'user-agent': 'trencher/0.1' },
+        method: opts.body === undefined ? 'GET' : 'POST',
+        headers: {
+          accept: 'application/json', 'user-agent': 'trencher/0.1',
+          ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...opts.headers,
+        },
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       });
       const text = await res.text();
       if (!res.ok) throw new HttpError(res.status, text, url);

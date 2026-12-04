@@ -6,6 +6,7 @@ import { CreatorRegistry, type RugEvent } from './creators.js';
 import type { RugFeed } from './rugFeed.js';
 import type { DiscoverySource, LaunchEvent, SourceId, SourceStats } from './types.js';
 import { Watchlist, type WatchEntry } from './watchlist.js';
+import { type Timer, unref } from '../timers.js';
 
 export interface HubStats {
   sources: Record<string, SourceStats & { firstSightings: number }>;
@@ -39,7 +40,7 @@ export class DiscoveryHub {
   private seenEvents = new Map<string, number>();
   private launches = 0;
   private graduations = 0;
-  private timers: NodeJS.Timeout[] = [];
+  private timers: Timer[] = [];
   private listeners: ((e: LaunchEvent, entry: WatchEntry, first: boolean) => void)[] = [];
   private rugListeners: ((r: RugEvent, isNew: boolean) => void)[] = [];
   private rugFeed?: RugFeed;
@@ -68,7 +69,7 @@ export class DiscoveryHub {
     }
     this.timers.push(setInterval(() => this.prune(), 10 * 60_000));
     if (this.opts.store) this.timers.push(setInterval(() => this.flush(), this.opts.flushIntervalMs ?? 30_000));
-    for (const t of this.timers) t.unref();
+    for (const t of this.timers) unref(t);
   }
 
   stop() {

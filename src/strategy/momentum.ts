@@ -1,5 +1,5 @@
 import type { ScreenResult } from '../safety/screener.js';
-import type { EntryDecision, Strategy } from './strategy.js';
+import type { Decision, Strategy, StrategyContext } from './strategy.js';
 
 /**
  * Baseline rule-based momentum strategy.
@@ -8,19 +8,21 @@ import type { EntryDecision, Strategy } from './strategy.js';
 export class MomentumStrategy implements Strategy {
   readonly name = 'momentum-v0';
 
-  async pickEntries(candidates: ScreenResult[], slots: number): Promise<EntryDecision[]> {
-    const scored = candidates
-      .filter((c) => c.verdict.safe && c.snapshot.market)
-      .map((c) => ({ c, s: this.score(c) }))
-      .filter(({ s }) => s.conviction > 0.5)
-      .sort((a, b) => b.s.conviction - a.s.conviction);
+  constructor(private minConviction = 0.5) {}
 
-    return scored.slice(0, Math.max(0, slots)).map(({ c, s }) => ({
-      mint: c.snapshot.mint,
-      symbol: c.snapshot.symbol,
-      conviction: s.conviction,
-      rationale: s.why,
-    }));
+  async decide(candidates: ScreenResult[], _ctx: StrategyContext): Promise<Decision[]> {
+    return candidates
+      .filter((c) => c.verdict.safe && c.snapshot.market)
+      .map((c) => {
+        const s = this.score(c);
+        return {
+          mint: c.snapshot.mint,
+          symbol: c.snapshot.symbol,
+          action: s.conviction > this.minConviction ? 'buy' as const : 'skip' as const,
+          conviction: s.conviction,
+          rationale: s.why,
+        };
+      });
   }
 
   score(c: ScreenResult): { conviction: number; why: string } {

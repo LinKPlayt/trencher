@@ -13,8 +13,35 @@ export interface JupQuote {
   routePlan: { swapInfo: { label?: string } }[];
 }
 
+export interface JupSwap {
+  swapTransaction: string;
+  lastValidBlockHeight: number;
+  prioritizationFeeLamports?: number;
+}
+
 export class JupiterClient {
-  constructor(private baseUrl: string) {}
+  constructor(private baseUrl: string, private apiKey?: string) {}
+
+  private get headers(): Record<string, string> | undefined {
+    return this.apiKey ? { 'x-api-key': this.apiKey } : undefined;
+  }
+
+  /** Builds an unsigned swap transaction for a quote (Jupiter sets `user` as fee payer). */
+  async swapTransaction(quote: JupQuote, user: string, maxPriorityLamports: number): Promise<JupSwap> {
+    return getJson<JupSwap>(`${this.baseUrl}/swap`, {
+      minIntervalMs: 1_100,
+      timeoutMs: 15_000,
+      headers: this.headers,
+      body: {
+        quoteResponse: quote,
+        userPublicKey: user,
+        wrapAndUnwrapSol: true,
+        dynamicComputeUnitLimit: true,
+        dynamicSlippage: false,
+        prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: maxPriorityLamports, priorityLevel: 'veryHigh' } },
+      },
+    });
+  }
 
   async quote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number): Promise<JupQuote> {
     const u = new URL(`${this.baseUrl}/quote`);
@@ -23,7 +50,7 @@ export class JupiterClient {
     u.searchParams.set('amount', amount.toString());
     u.searchParams.set('slippageBps', String(slippageBps));
     u.searchParams.set('swapMode', 'ExactIn');
-    return getJson<JupQuote>(u.toString(), { minIntervalMs: 1_100 });
+    return getJson<JupQuote>(u.toString(), { minIntervalMs: 1_100, headers: this.headers });
   }
 
   /** SOL value (in SOL) of selling `rawTokenAmount` of `mint` right now. */

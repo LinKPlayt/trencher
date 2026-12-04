@@ -1,6 +1,7 @@
 import { getJson, sleep } from '../data/http.js';
 import { log } from '../logger.js';
 import type { RugEvent } from './creators.js';
+import { unref } from '../timers.js';
 
 const BASE = 'https://api.rugcheck.xyz/v1/stats/rugs';
 
@@ -118,7 +119,7 @@ export class RugFeed {
     // Dead-stream watchdog: the server sends heartbeats, so silence means a stalled connection.
     let last = Date.now();
     const watchdog = setInterval(() => { if (Date.now() - last > 120_000) this.abort?.abort(); }, 15_000);
-    watchdog.unref();
+    unref(watchdog);
     try {
       for (;;) {
         const { done, value } = await reader.read();

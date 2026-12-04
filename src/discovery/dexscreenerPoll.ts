@@ -1,11 +1,12 @@
 import { discoverNewSolanaTokens } from '../data/dexscreener.js';
 import { log } from '../logger.js';
 import type { DiscoverySource, LaunchEvent, SourceStats } from './types.js';
+import { type Timer, unref } from '../timers.js';
 
 /** Polls DexScreener's latest profiles/boosts. Slow and biased (paid listings) - a supplementary source. */
 export class DexScreenerPollSource implements DiscoverySource {
   readonly id = 'dexscreener' as const;
-  private timer: NodeJS.Timeout | null = null;
+  private timer: Timer | null = null;
   private seen = new Set<string>();
   private events = 0;
   private lastEventAt?: number;
@@ -35,7 +36,7 @@ export class DexScreenerPollSource implements DiscoverySource {
     };
     void poll();
     this.timer = setInterval(poll, this.intervalMs);
-    this.timer.unref();
+    unref(this.timer);
   }
 
   stop() { if (this.timer) clearInterval(this.timer); }

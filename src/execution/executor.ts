@@ -1,5 +1,5 @@
-export interface BuyFill { tokenAmountRaw: bigint; solSpent: number; route: string }
-export interface SellFill { solReceived: number; route: string }
+export interface BuyFill { tokenAmountRaw: bigint; solSpent: number; route: string; signature?: string }
+export interface SellFill { solReceived: number; route: string; signature?: string }
 
 export interface Executor {
   readonly kind: 'paper' | 'live';

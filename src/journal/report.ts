@@ -1,0 +1,169 @@
+import type { Sql } from '../store/sql.js';
+
+export interface TradeStats {
+  closed: number;
+  wins: number;
+  winRatePct: number;
+  pnlSol: number;
+  avgPnlPct: number;
+  medianPnlPct: number;
+  /** Gross profit / gross loss. >1 means winners outweigh losers. */
+  profitFactor: number | null;
+  bestPct: number | null;
+  worstPct: number | null;
+  avgHoldMinutes: number;
+  byExitReason: { reason: string; n: number; pnlSol: number }[];
+}
+
+export interface ShadowGroup {
+  n: number;
+  settled: number;
+  /** Share that later rugged (pool pulled or -90%). */
+  rugRatePct: number;
+  /** Median price multiple 1h / 4h after screening (1 = flat). */
+  medianX60: number | null;
+  medianX240: number | null;
+  /** Share that reached at least +50% at some point within 4h. */
+  hit50Pct: number;
+  /** Share that reached 2x. */
+  hit100Pct: number;
+}
+
+export interface FilterStat {
+  id: string;
+  rejected: number;
+  /** Of the tokens this filter rejected, the share that later rugged: its "rug precision". */
+  rugRatePct: number;
+  /** Of the tokens this filter rejected, the share that went 2x anyway: what it cost us. */
+  missedWinnersPct: number;
+}
+
+export interface Report {
+  generatedAt: number;
+  mode: string;
+  trades: TradeStats;
+  open: { positions: number; costSol: number; valueSol: number };
+  shadow: { passed: ShadowGroup; rejected: ShadowGroup; all: ShadowGroup };
+  filters: FilterStat[];
+  decisions: { strategy: string; action: string; n: number }[];
+  screenings24h: { total: number; passed: number };
+}
+
+const median = (xs: number[]) => {
+  if (xs.length === 0) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+const pct = (n: number, d: number) => (d > 0 ? +((n / d) * 100).toFixed(1) : 0);
+const r3 = (x: number | null) => (x === null ? null : +x.toFixed(3));
+
+interface OutRow { verdict: string; reasons: string; p60: number | null; p240: number | null; max_mult: number; rugged: number; done: number }
+
+function shadowGroup(rows: OutRow[]): ShadowGroup {
+  const settled = rows.filter((r) => r.done === 1 || r.rugged === 1);
+  return {
+    n: rows.length,
+    settled: settled.length,
+    rugRatePct: pct(settled.filter((r) => r.rugged === 1).length, settled.length),
+    medianX60: r3(median(rows.filter((r) => r.p60 !== null).map((r) => r.p60!))),
+    medianX240: r3(median(rows.filter((r) => r.p240 !== null).map((r) => r.p240!))),
+    hit50Pct: pct(settled.filter((r) => r.max_mult >= 1.5).length, settled.length),
+    hit100Pct: pct(settled.filter((r) => r.max_mult >= 2).length, settled.length),
+  };
+}
+
+/** Performance + filter-quality report from the journal. Pure SQL reads, cheap enough for every dashboard load. */
+export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 30 * 24 * 3_600_000): Report {
+  const since = now - sinceMs;
+  const closed = sql.all<{ cost_sol: number; pnl_sol: number; opened_at: number; closed_at: number; exit_reason: string }>(
+    "SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?", mode, since);
+  const pnlPcts = closed.map((t) => (t.cost_sol > 0 ? (t.pnl_sol / t.cost_sol) * 100 : 0));
+  const grossWin = closed.filter((t) => t.pnl_sol > 0).reduce((s, t) => s + t.pnl_sol, 0);
+  const grossLoss = -closed.filter((t) => t.pnl_sol < 0).reduce((s, t) => s + t.pnl_sol, 0);
+  const byReason = new Map<string, { n: number; pnlSol: number }>();
+  for (const t of closed) {
+    const key = (t.exit_reason ?? '?').split(' (')[0]!;
+    const e = byReason.get(key) ?? { n: 0, pnlSol: 0 };
+    e.n++; e.pnlSol += t.pnl_sol;
+    byReason.set(key, e);
+  }
+
+  const open = sql.all<{ cost_sol: number; tokens_bought: string; tokens_held: string; last_value_sol: number }>(
+    "SELECT cost_sol, tokens_bought, tokens_held, last_value_sol FROM positions WHERE mode = ? AND status = 'open'", mode);
+
+  const outcomes = sql.all<OutRow>('SELECT verdict, reasons, p60, p240, max_mult, rugged, done FROM outcomes WHERE first_at >= ?', since);
+  const rejected = outcomes.filter((o) => o.verdict === 'reject');
+  const filterIds = new Set(rejected.flatMap((o) => o.reasons.split(',').filter(Boolean)));
+  const filters: FilterStat[] = [...filterIds].map((id) => {
+    const hit = rejected.filter((o) => o.reasons.split(',').includes(id));
+    const settled = hit.filter((o) => o.done === 1 || o.rugged === 1);
+    return {
+      id,
+      rejected: hit.length,
+      rugRatePct: pct(settled.filter((o) => o.rugged === 1).length, settled.length),
+      missedWinnersPct: pct(settled.filter((o) => o.max_mult >= 2 && o.rugged === 0).length, settled.length),
+    };
+  }).sort((a, b) => b.rejected - a.rejected);
+
+  const s24 = sql.get<{ total: number; passed: number | null }>('SELECT COUNT(*) AS total, SUM(safe) AS passed FROM screenings WHERE at >= ?', now - 24 * 3_600_000);
+
+  return {
+    generatedAt: now,
+    mode,
+    trades: {
+      closed: closed.length,
+      wins: closed.filter((t) => t.pnl_sol > 0).length,
+      winRatePct: pct(closed.filter((t) => t.pnl_sol > 0).length, closed.length),
+      pnlSol: +closed.reduce((s, t) => s + t.pnl_sol, 0).toFixed(4),
+      avgPnlPct: closed.length ? +(pnlPcts.reduce((a, b) => a + b, 0) / closed.length).toFixed(1) : 0,
+      medianPnlPct: +(median(pnlPcts) ?? 0).toFixed(1),
+      profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
+      bestPct: pnlPcts.length ? +Math.max(...pnlPcts).toFixed(1) : null,
+      worstPct: pnlPcts.length ? +Math.min(...pnlPcts).toFixed(1) : null,
+      avgHoldMinutes: closed.length ? Math.round(closed.reduce((s, t) => s + (t.closed_at - t.opened_at), 0) / closed.length / 60_000) : 0,
+      byExitReason: [...byReason].map(([reason, v]) => ({ reason, n: v.n, pnlSol: +v.pnlSol.toFixed(4) })).sort((a, b) => b.n - a.n),
+    },
+    open: {
+      positions: open.length,
+      costSol: +open.reduce((s, p) => s + p.cost_sol * Number((BigInt(p.tokens_held) * 1_000_000n) / (BigInt(p.tokens_bought) || 1n)) / 1_000_000, 0).toFixed(4),
+      valueSol: +open.reduce((s, p) => s + p.last_value_sol, 0).toFixed(4),
+    },
+    shadow: {
+      passed: shadowGroup(outcomes.filter((o) => o.verdict === 'pass')),
+      rejected: shadowGroup(rejected),
+      all: shadowGroup(outcomes),
+    },
+    filters,
+    decisions: sql.all<{ strategy: string; action: string; n: number }>(
+      'SELECT strategy, action, COUNT(*) AS n FROM decisions WHERE at >= ? GROUP BY strategy, action ORDER BY strategy, action', since),
+    screenings24h: { total: s24?.total ?? 0, passed: s24?.passed ?? 0 },
+  };
+}
+
+/** Plain-text rendering for the CLI. */
+export function formatReport(r: Report): string {
+  const t = r.trades;
+  const g = (name: string, x: ShadowGroup) =>
+    `  ${name.padEnd(9)} n=${x.n} settled=${x.settled} rug=${x.rugRatePct}% med1h=${x.medianX60 ?? '-'}x med4h=${x.medianX240 ?? '-'}x hit+50%=${x.hit50Pct}% hit2x=${x.hit100Pct}%`;
+  const lines = [
+    `TRENCHER REPORT (${r.mode}) ${new Date(r.generatedAt).toISOString()}`,
+    '',
+    `Trades: ${t.closed} closed, win rate ${t.winRatePct}%, PnL ${t.pnlSol} SOL, avg ${t.avgPnlPct}% / median ${t.medianPnlPct}%, profit factor ${t.profitFactor ?? 'n/a'}`,
+    `        best ${t.bestPct ?? '-'}%, worst ${t.worstPct ?? '-'}%, avg hold ${t.avgHoldMinutes} min`,
+    ...t.byExitReason.map((e) => `        ${e.reason}: ${e.n} trades, ${e.pnlSol} SOL`),
+    `Open:   ${r.open.positions} positions, cost ${r.open.costSol} SOL, value ${r.open.valueSol} SOL`,
+    '',
+    'Shadow outcomes (what screened tokens did afterwards, traded or not):',
+    g('passed', r.shadow.passed),
+    g('rejected', r.shadow.rejected),
+    g('all', r.shadow.all),
+    '',
+    'Filters (tokens each hard filter rejected: how many later rugged vs. went 2x anyway):',
+    ...r.filters.map((f) => `  ${f.id.padEnd(18)} rejected=${String(f.rejected).padEnd(5)} rugged=${String(f.rugRatePct).padEnd(5)}% missed2x=${f.missedWinnersPct}%`),
+    '',
+    `Screenings (24h): ${r.screenings24h.total}, passed ${r.screenings24h.passed}`,
+    ...r.decisions.map((d) => `Decisions: ${d.strategy} ${d.action} x${d.n}`),
+  ];
+  return lines.join('\n');
+}

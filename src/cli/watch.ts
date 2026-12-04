@@ -3,14 +3,15 @@
  * Live feed of graduations (and optionally every launch) from all discovery sources,
  * plus per-source health and latency. No screening, no trading.
  */
-import { config } from '../config.js';
+import { config } from '../node/env.js';
+import { openDb } from '../store/db.js';
 import { createDiscovery } from '../discovery/index.js';
 import { setLogLevel } from '../logger.js';
 
 setLogLevel('warn');
 const showLaunches = process.argv.includes('--launches');
 const showBundles = process.argv.includes('--bundles');
-const { hub, snipers, early } = createDiscovery(config);
+const { hub, snipers, early } = createDiscovery(config, openDb(config.dbPath));
 
 // event key -> { source, t } of first sighting; used to measure how far behind the other sources are.
 const first = new Map<string, { source: string; t: number }>();

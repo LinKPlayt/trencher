@@ -1,23 +1,61 @@
-import 'dotenv/config';
 import { z } from 'zod';
 
+/**
+ * Configuration from a plain env object: process.env on Node (see src/node/env.ts),
+ * Worker bindings/vars on Cloudflare. No runtime-specific imports here.
+ */
+
 const num = (def: number) => z.coerce.number().default(def);
+const bool = (def: boolean) => z.enum(['true', 'false']).default(def ? 'true' : 'false').transform((v) => v === 'true');
+
+/** The exact phrase LIVE_TRADING_ACK must contain before real swaps are sent. */
+export const LIVE_ACK_PHRASE = 'I_UNDERSTAND_THIS_TRADES_REAL_MONEY';
 
 const schema = z.object({
   TRADING_MODE: z.enum(['paper', 'live']).default('paper'),
   RPC_URL: z.string().url().default('https://api.mainnet-beta.solana.com'),
+  /** Optional separate RPC for sending transactions (e.g. a staked / Jito-enabled endpoint). */
+  SEND_RPC_URL: z.string().url().optional(),
   WALLET_KEYPAIR_PATH: z.string().optional(),
   WALLET_PUBLIC_KEY: z.string().optional(),
+  /** Base58 (or JSON array) secret key. On Cloudflare set it with `wrangler secret put`. */
+  WALLET_SECRET_KEY: z.string().optional(),
+  LIVE_TRADING_ACK: z.string().optional(),
   PAPER_STARTING_SOL: num(5),
 
+  // ---- Sizing / portfolio limits ----
   POSITION_SIZE_SOL: num(0.1),
+  /** Scale size by strategy conviction: 0.5x at conviction 0, 1.5x at conviction 1. */
+  SIZE_BY_CONVICTION: bool(true),
   MAX_OPEN_POSITIONS: num(3),
+  /** Total SOL cost across open positions. */
+  MAX_EXPOSURE_SOL: num(0.3),
   MAX_DAILY_LOSS_SOL: num(0.5),
-  TAKE_PROFIT_PCT: num(50),
-  STOP_LOSS_PCT: num(25),
-  MAX_HOLD_MINUTES: num(120),
+  MAX_ENTRIES_PER_DAY: num(12),
+  /** After this many consecutive losing trades, pause entries for LOSS_STREAK_COOLDOWN_MINUTES. */
+  LOSS_STREAK_LIMIT: num(3),
+  LOSS_STREAK_COOLDOWN_MINUTES: num(120),
   SLIPPAGE_BPS: num(300),
 
+  // ---- Exits ----
+  STOP_LOSS_PCT: num(25),
+  /** "gainPct:fractionToSell" ladder, e.g. 50:0.5,150:0.5 = sell half at +50%, half of the rest at +150%. */
+  TAKE_PROFIT_LEVELS: z.string().default('50:0.5,150:0.5'),
+  /** Legacy single take-profit (used only when TAKE_PROFIT_LEVELS is empty). */
+  TAKE_PROFIT_PCT: num(50),
+  /** After the first take-profit fills, the stop moves to entry (can't turn a winner into a loser). */
+  BREAKEVEN_AFTER_TP: bool(true),
+  /** Trailing stop: once up TRAILING_ACTIVATE_PCT, exit on a TRAILING_STOP_PCT drop from the peak. 0 = off. */
+  TRAILING_ACTIVATE_PCT: num(40),
+  TRAILING_STOP_PCT: num(25),
+  MAX_HOLD_MINUTES: num(120),
+  /** Momentum-decay exit: after this long, exit if the position moved less than STALE_MAX_MOVE_PCT either way. 0 = off. */
+  STALE_AFTER_MINUTES: num(45),
+  STALE_MAX_MOVE_PCT: num(10),
+  /** Exit if pool liquidity falls this much below its level at entry (LP pull in progress). 0 = off. */
+  LIQUIDITY_DROP_EXIT_PCT: num(35),
+
+  // ---- Safety filters ----
   MIN_LIQUIDITY_USD: num(10_000),
   MIN_TOKEN_AGE_MINUTES: num(10),
   MAX_TOKEN_AGE_HOURS: num(72),
@@ -31,7 +69,7 @@ const schema = z.object({
   MIN_HOLDERS: num(150),
   MAX_CREATOR_LAUNCHES_24H: num(2),
   MAX_CREATOR_RUGS: num(0),
-  BUNDLE_ANALYSIS: z.enum(['true', 'false']).default('true'),
+  BUNDLE_ANALYSIS: bool(true),
   MAX_BUNDLE_PCT: num(10),
   MAX_INSIDER_HOLDING_PCT: num(15),
   MAX_CLUSTER_PCT: num(10),
@@ -39,93 +77,160 @@ const schema = z.object({
   FRESH_WALLET_TXS: num(50),
   EARLY_WINDOW_SLOTS: num(2),
   GENERIC_SNIPER_CREATORS: num(5),
+  /** Rebuild early trades from blocks over RPC when the live chain stream didn't see a launch. */
+  EARLY_FROM_BLOCKS: bool(true),
   RPC_MAX_RPS: num(4),
   MIN_MINUTES_TO_GRADUATE: num(10),
   MAX_DEV_BUY_SOL: num(3),
 
+  // ---- Discovery ----
   DISCOVERY_SOURCES: z.string().default('pumpportal,chain,dexscreener'),
   PUMPPORTAL_WS_URL: z.string().default('wss://pumpportal.fun/api/data'),
   RPC_WS_URL: z.string().optional(),
-  ENTRY_ON_BONDING_CURVE: z.enum(['true', 'false']).default('false'),
+  ENTRY_ON_BONDING_CURVE: bool(false),
   WATCHLIST_MAX_ENTRIES: num(50_000),
   MAX_SCREENS_PER_TICK: num(6),
-  RUG_FEED: z.enum(['true', 'false']).default('true'),
+  RUG_FEED: bool(true),
   DB_PATH: z.string().default('data/trencher.db'),
 
+  // ---- Measurement ----
+  /** Follow every screened token's price afterwards (+15m/+1h/+4h), traded or not. */
+  SHADOW_TRACKING: bool(true),
+
+  // ---- Strategy ----
+  STRATEGY: z.enum(['momentum', 'ai']).default('momentum'),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  AI_MODEL: z.string().default('claude-opus-5-5'),
+  /** AI must be at least this sure to buy. */
+  AI_MIN_CONVICTION: num(0.6),
+  AI_MAX_CALLS_PER_HOUR: num(30),
+
+  // ---- Live execution ----
+  /** Per-trade ceiling in live mode (code caps it further, see execution/limits.ts). */
+  LIVE_MAX_TRADE_SOL: num(0.05),
+  LIVE_MAX_DAILY_SPEND_SOL: num(0.5),
+  PRIORITY_FEE_MAX_LAMPORTS: num(1_000_000),
+
+  // ---- Engine ----
   LOOP_INTERVAL_SECONDS: num(15),
   JUPITER_API_URL: z.string().url().default('https://lite-api.jup.ag/swap/v1'),
+  JUPITER_API_KEY: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 });
 
-// Treat empty strings in .env as "unset" so defaults apply.
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([, v]) => v !== undefined && v !== ''),
-);
+export interface TakeProfitLevel { gainPct: number; sellFraction: number }
 
-const parsed = schema.parse(env);
+export function parseTakeProfitLevels(spec: string, fallbackPct: number): TakeProfitLevel[] {
+  const levels = spec.split(',').map((x) => x.trim()).filter(Boolean).map((part) => {
+    const [g, f] = part.split(':');
+    const gainPct = Number(g);
+    const sellFraction = f === undefined ? 1 : Number(f);
+    if (!(gainPct > 0) || !(sellFraction > 0 && sellFraction <= 1)) throw new Error(`bad TAKE_PROFIT_LEVELS entry "${part}"`);
+    return { gainPct, sellFraction };
+  });
+  if (levels.length === 0) return fallbackPct > 0 ? [{ gainPct: fallbackPct, sellFraction: 1 }] : [];
+  return levels.sort((a, b) => a.gainPct - b.gainPct);
+}
 
-export const config = {
-  mode: parsed.TRADING_MODE,
-  rpcUrl: parsed.RPC_URL,
-  wallet: {
-    keypairPath: parsed.WALLET_KEYPAIR_PATH,
-    publicKey: parsed.WALLET_PUBLIC_KEY,
-    paperStartingSol: parsed.PAPER_STARTING_SOL,
-  },
-  risk: {
-    positionSizeSol: parsed.POSITION_SIZE_SOL,
-    maxOpenPositions: parsed.MAX_OPEN_POSITIONS,
-    maxDailyLossSol: parsed.MAX_DAILY_LOSS_SOL,
-    takeProfitPct: parsed.TAKE_PROFIT_PCT,
-    stopLossPct: parsed.STOP_LOSS_PCT,
-    maxHoldMinutes: parsed.MAX_HOLD_MINUTES,
-    slippageBps: parsed.SLIPPAGE_BPS,
-  },
-  safety: {
-    minLiquidityUsd: parsed.MIN_LIQUIDITY_USD,
-    minTokenAgeMinutes: parsed.MIN_TOKEN_AGE_MINUTES,
-    maxTokenAgeHours: parsed.MAX_TOKEN_AGE_HOURS,
-    maxTop10HolderPct: parsed.MAX_TOP10_HOLDER_PCT,
-    maxSingleHolderPct: parsed.MAX_SINGLE_HOLDER_PCT,
-    minLpLockedPct: parsed.MIN_LP_LOCKED_PCT,
-    maxRugcheckScoreNormalised: parsed.MAX_RUGCHECK_SCORE_NORMALISED,
-    maxInsiderNetworkPct: parsed.MAX_INSIDER_NETWORK_PCT,
-    maxRoundTripLossPct: parsed.MAX_ROUNDTRIP_LOSS_PCT,
-    maxPriceImpactPct: parsed.MAX_PRICE_IMPACT_PCT,
-    minHolders: parsed.MIN_HOLDERS,
-    maxCreatorLaunches24h: parsed.MAX_CREATOR_LAUNCHES_24H,
-    maxCreatorRugs: parsed.MAX_CREATOR_RUGS,
-    maxBundlePct: parsed.MAX_BUNDLE_PCT,
-    maxInsiderHoldingPct: parsed.MAX_INSIDER_HOLDING_PCT,
-    maxClusterPct: parsed.MAX_CLUSTER_PCT,
-    maxDevLinkedPct: parsed.MAX_DEV_LINKED_PCT,
-    minMinutesToGraduate: parsed.MIN_MINUTES_TO_GRADUATE,
-    maxDevBuySol: parsed.MAX_DEV_BUY_SOL,
-  },
-  discovery: {
-    sources: parsed.DISCOVERY_SOURCES.split(',').map((x) => x.trim()).filter(Boolean),
-    pumpPortalWsUrl: parsed.PUMPPORTAL_WS_URL,
-    rpcWsUrl: parsed.RPC_WS_URL ?? parsed.RPC_URL.replace(/^http/, 'ws'),
-    entryOnBondingCurve: parsed.ENTRY_ON_BONDING_CURVE === 'true',
-    watchlistMaxEntries: parsed.WATCHLIST_MAX_ENTRIES,
-    maxScreensPerTick: parsed.MAX_SCREENS_PER_TICK,
-    rugFeed: parsed.RUG_FEED === 'true',
-  },
-  dbPath: parsed.DB_PATH,
-  bundles: {
-    enabled: parsed.BUNDLE_ANALYSIS === 'true',
-    freshWalletTxs: parsed.FRESH_WALLET_TXS,
-    earlyWindowSlots: parsed.EARLY_WINDOW_SLOTS,
-    genericSniperCreators: parsed.GENERIC_SNIPER_CREATORS,
-    rpcMaxRps: parsed.RPC_MAX_RPS,
-  },
-  engine: {
-    loopIntervalSeconds: parsed.LOOP_INTERVAL_SECONDS,
-    jupiterApiUrl: parsed.JUPITER_API_URL,
-    logLevel: parsed.LOG_LEVEL,
-  },
-};
+export function loadConfig(rawEnv: Record<string, unknown>) {
+  // Empty strings mean "unset" so defaults apply; only strings/numbers/booleans are config.
+  const env = Object.fromEntries(
+    Object.entries(rawEnv).filter(([, v]) => (typeof v === 'string' && v !== '') || typeof v === 'number' || typeof v === 'boolean').map(([k, v]) => [k, String(v)]),
+  );
+  const p = schema.parse(env);
 
-export type Config = typeof config;
+  return {
+    mode: p.TRADING_MODE,
+    rpcUrl: p.RPC_URL,
+    sendRpcUrl: p.SEND_RPC_URL ?? p.RPC_URL,
+    wallet: {
+      keypairPath: p.WALLET_KEYPAIR_PATH,
+      publicKey: p.WALLET_PUBLIC_KEY,
+      secretKey: p.WALLET_SECRET_KEY,
+      paperStartingSol: p.PAPER_STARTING_SOL,
+    },
+    live: {
+      acknowledged: p.LIVE_TRADING_ACK === LIVE_ACK_PHRASE,
+      maxTradeSol: p.LIVE_MAX_TRADE_SOL,
+      maxDailySpendSol: p.LIVE_MAX_DAILY_SPEND_SOL,
+      priorityFeeMaxLamports: p.PRIORITY_FEE_MAX_LAMPORTS,
+    },
+    risk: {
+      positionSizeSol: p.POSITION_SIZE_SOL,
+      sizeByConviction: p.SIZE_BY_CONVICTION,
+      maxOpenPositions: p.MAX_OPEN_POSITIONS,
+      maxExposureSol: p.MAX_EXPOSURE_SOL,
+      maxDailyLossSol: p.MAX_DAILY_LOSS_SOL,
+      maxEntriesPerDay: p.MAX_ENTRIES_PER_DAY,
+      lossStreakLimit: p.LOSS_STREAK_LIMIT,
+      lossStreakCooldownMinutes: p.LOSS_STREAK_COOLDOWN_MINUTES,
+      slippageBps: p.SLIPPAGE_BPS,
+      stopLossPct: p.STOP_LOSS_PCT,
+      takeProfitLevels: parseTakeProfitLevels(p.TAKE_PROFIT_LEVELS, p.TAKE_PROFIT_PCT),
+      breakevenAfterTp: p.BREAKEVEN_AFTER_TP,
+      trailingActivatePct: p.TRAILING_ACTIVATE_PCT,
+      trailingStopPct: p.TRAILING_STOP_PCT,
+      maxHoldMinutes: p.MAX_HOLD_MINUTES,
+      staleAfterMinutes: p.STALE_AFTER_MINUTES,
+      staleMaxMovePct: p.STALE_MAX_MOVE_PCT,
+      liquidityDropExitPct: p.LIQUIDITY_DROP_EXIT_PCT,
+    },
+    safety: {
+      minLiquidityUsd: p.MIN_LIQUIDITY_USD,
+      minTokenAgeMinutes: p.MIN_TOKEN_AGE_MINUTES,
+      maxTokenAgeHours: p.MAX_TOKEN_AGE_HOURS,
+      maxTop10HolderPct: p.MAX_TOP10_HOLDER_PCT,
+      maxSingleHolderPct: p.MAX_SINGLE_HOLDER_PCT,
+      minLpLockedPct: p.MIN_LP_LOCKED_PCT,
+      maxRugcheckScoreNormalised: p.MAX_RUGCHECK_SCORE_NORMALISED,
+      maxInsiderNetworkPct: p.MAX_INSIDER_NETWORK_PCT,
+      maxRoundTripLossPct: p.MAX_ROUNDTRIP_LOSS_PCT,
+      maxPriceImpactPct: p.MAX_PRICE_IMPACT_PCT,
+      minHolders: p.MIN_HOLDERS,
+      maxCreatorLaunches24h: p.MAX_CREATOR_LAUNCHES_24H,
+      maxCreatorRugs: p.MAX_CREATOR_RUGS,
+      maxBundlePct: p.MAX_BUNDLE_PCT,
+      maxInsiderHoldingPct: p.MAX_INSIDER_HOLDING_PCT,
+      maxClusterPct: p.MAX_CLUSTER_PCT,
+      maxDevLinkedPct: p.MAX_DEV_LINKED_PCT,
+      minMinutesToGraduate: p.MIN_MINUTES_TO_GRADUATE,
+      maxDevBuySol: p.MAX_DEV_BUY_SOL,
+    },
+    discovery: {
+      sources: p.DISCOVERY_SOURCES.split(',').map((x) => x.trim()).filter(Boolean),
+      pumpPortalWsUrl: p.PUMPPORTAL_WS_URL,
+      rpcWsUrl: p.RPC_WS_URL ?? p.RPC_URL.replace(/^http/, 'ws'),
+      entryOnBondingCurve: p.ENTRY_ON_BONDING_CURVE,
+      watchlistMaxEntries: p.WATCHLIST_MAX_ENTRIES,
+      maxScreensPerTick: p.MAX_SCREENS_PER_TICK,
+      rugFeed: p.RUG_FEED,
+    },
+    dbPath: p.DB_PATH,
+    bundles: {
+      enabled: p.BUNDLE_ANALYSIS,
+      freshWalletTxs: p.FRESH_WALLET_TXS,
+      earlyWindowSlots: p.EARLY_WINDOW_SLOTS,
+      earlyFromBlocks: p.EARLY_FROM_BLOCKS,
+      genericSniperCreators: p.GENERIC_SNIPER_CREATORS,
+      rpcMaxRps: p.RPC_MAX_RPS,
+    },
+    journal: { shadowTracking: p.SHADOW_TRACKING },
+    strategy: {
+      kind: p.STRATEGY,
+      anthropicApiKey: p.ANTHROPIC_API_KEY,
+      aiModel: p.AI_MODEL,
+      aiMinConviction: p.AI_MIN_CONVICTION,
+      aiMaxCallsPerHour: p.AI_MAX_CALLS_PER_HOUR,
+    },
+    engine: {
+      loopIntervalSeconds: p.LOOP_INTERVAL_SECONDS,
+      jupiterApiUrl: p.JUPITER_API_URL,
+      jupiterApiKey: p.JUPITER_API_KEY,
+      logLevel: p.LOG_LEVEL,
+    },
+  };
+}
+
+export type Config = ReturnType<typeof loadConfig>;
 export type SafetyConfig = Config['safety'];
 export type RiskConfig = Config['risk'];

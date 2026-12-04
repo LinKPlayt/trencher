@@ -1,40 +1,116 @@
-import { existsSync } from 'node:fs';
 import type { RiskConfig } from '../config.js';
-import type { Portfolio, Position } from '../portfolio/portfolio.js';
+import type { Controls } from '../control/controls.js';
+import { remainingCost, type Portfolio, type Position } from '../portfolio/portfolio.js';
 
 export interface Gate { ok: boolean; reason: string }
 
+export interface ExitAction {
+  /** Fraction of the CURRENT holding to sell (1 = everything). */
+  fraction: number;
+  reason: string;
+  /** Set when this sell fills a take-profit ladder level. */
+  tpLevel?: number;
+}
+
+export interface MarketContext {
+  liquidityUsd?: number;
+  priceUsd?: number;
+}
+
+/** The smallest entry worth making, relative to the base position size. */
+const MIN_SIZE_FRACTION = 0.5;
+
 /**
- * Deterministic guard-rails that sit OUTSIDE the strategy (and later, outside the AI).
- * The strategy can propose; only the risk manager can approve.
+ * Deterministic guard-rails that sit OUTSIDE the strategy and the AI.
+ * The strategy proposes; only the risk manager approves entries, sizes them, and decides exits.
  */
 export class RiskManager {
-  constructor(private cfg: RiskConfig, private killSwitchPath = 'data/KILL') {}
+  constructor(private cfg: RiskConfig, private controls?: Controls) {}
 
   killSwitchEngaged(): boolean {
-    return existsSync(this.killSwitchPath);
+    return this.controls?.state().killed ?? false;
   }
 
   canOpen(pf: Portfolio, now = Date.now()): Gate {
-    if (this.killSwitchEngaged()) return { ok: false, reason: `kill switch file present (${this.killSwitchPath})` };
+    const c = this.controls?.state();
+    if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
+    if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
     if (pf.positions.length >= this.cfg.maxOpenPositions) return { ok: false, reason: 'max open positions reached' };
     const pnl = pf.realisedPnlToday(now);
     if (pnl <= -this.cfg.maxDailyLossSol) return { ok: false, reason: `daily loss limit hit (${pnl.toFixed(3)} SOL)` };
-    if (pf.cashSol < this.positionSize()) return { ok: false, reason: 'insufficient balance' };
+    if (pf.entriesToday(now) >= this.cfg.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${this.cfg.maxEntriesPerDay})` };
+    const streak = pf.lossStreak();
+    if (this.cfg.lossStreakLimit > 0 && streak.count >= this.cfg.lossStreakLimit && streak.lastClosedAt !== undefined) {
+      const until = streak.lastClosedAt + this.cfg.lossStreakCooldownMinutes * 60_000;
+      if (now < until) return { ok: false, reason: `cooling down after ${streak.count} losses in a row (until ${new Date(until).toISOString()})` };
+    }
+    if (this.positionSize(pf, 0) <= 0) return { ok: false, reason: 'exposure cap or balance leaves no room for a minimum-size entry' };
     return { ok: true, reason: 'ok' };
   }
 
-  positionSize(): number {
-    return this.cfg.positionSizeSol;
+  /**
+   * Entry size in SOL for a given conviction (0..1), or 0 if no acceptable size fits.
+   * Scales 0.5x-1.5x of POSITION_SIZE_SOL with conviction, then caps by remaining exposure and cash.
+   */
+  positionSize(pf: Portfolio, conviction: number): number {
+    const base = this.cfg.positionSizeSol;
+    const c = Math.max(0, Math.min(1, conviction));
+    const wanted = this.cfg.sizeByConviction ? base * (0.5 + c) : base;
+    const room = Math.min(this.cfg.maxExposureSol - pf.exposureSol(), pf.cashSol - 0.01 /* keep fee reserve */);
+    const size = Math.min(wanted, room);
+    return size >= base * MIN_SIZE_FRACTION ? +size.toFixed(4) : 0;
   }
 
-  /** Returns an exit reason, or null to keep holding. */
-  exitReason(p: Position, valueSol: number, now = Date.now()): string | null {
-    const change = ((valueSol - p.entrySol) / p.entrySol) * 100;
-    if (this.killSwitchEngaged()) return 'kill switch';
-    if (change >= this.cfg.takeProfitPct) return `take profit (+${change.toFixed(1)}%)`;
-    if (change <= -this.cfg.stopLossPct) return `stop loss (${change.toFixed(1)}%)`;
-    if (now - p.openedAt >= this.cfg.maxHoldMinutes * 60_000) return `max hold time (${change.toFixed(1)}%)`;
+  /**
+   * Decides whether to sell some or all of a position. Order matters: protective exits first,
+   * then profit-taking, then time-based exits.
+   */
+  exitAction(p: Position, valueSol: number, market: MarketContext = {}, now = Date.now()): ExitAction | null {
+    const basis = remainingCost(p);
+    const m = basis > 0 ? valueSol / basis : 0;
+    const peak = Math.max(p.peakMultiple, m);
+    const pct = (x: number) => `${x >= 1 ? '+' : ''}${((x - 1) * 100).toFixed(1)}%`;
+    const cfg = this.cfg;
+
+    if (this.killSwitchEngaged()) return { fraction: 1, reason: 'kill switch' };
+
+    // 1. Stop loss (moved to break-even once a take-profit has filled).
+    const stop = p.state.breakeven ? 1 : 1 - cfg.stopLossPct / 100;
+    if (m <= stop) return { fraction: 1, reason: `${p.state.breakeven ? 'break-even stop' : 'stop loss'} (${pct(m)})` };
+
+    // 2. Trailing stop from the peak.
+    if (cfg.trailingStopPct > 0 && cfg.trailingActivatePct > 0 && peak >= 1 + cfg.trailingActivatePct / 100
+        && m <= peak * (1 - cfg.trailingStopPct / 100)) {
+      return { fraction: 1, reason: `trailing stop (${pct(m)}, peak ${pct(peak)})` };
+    }
+
+    // 3. Liquidity being pulled.
+    const entryLiq = p.state.entryLiquidityUsd;
+    if (cfg.liquidityDropExitPct > 0 && entryLiq && market.liquidityUsd !== undefined
+        && market.liquidityUsd < entryLiq * (1 - cfg.liquidityDropExitPct / 100)) {
+      const drop = (1 - market.liquidityUsd / entryLiq) * 100;
+      return { fraction: 1, reason: `liquidity dropped ${drop.toFixed(0)}% since entry (${pct(m)})` };
+    }
+
+    // 4. Take-profit ladder.
+    const level = cfg.takeProfitLevels[p.state.tpFilled];
+    if (level && m >= 1 + level.gainPct / 100) {
+      return { fraction: level.sellFraction, reason: `take profit ${p.state.tpFilled + 1} (${pct(m)})`, tpLevel: p.state.tpFilled + 1 };
+    }
+
+    // 5. Time.
+    const ageMin = (now - p.openedAt) / 60_000;
+    if (ageMin >= cfg.maxHoldMinutes) return { fraction: 1, reason: `max hold time (${pct(m)})` };
+    if (cfg.staleAfterMinutes > 0 && ageMin >= cfg.staleAfterMinutes && p.state.tpFilled === 0
+        && Math.abs(m - 1) * 100 < cfg.staleMaxMovePct) {
+      return { fraction: 1, reason: `stale: no momentum after ${Math.round(ageMin)} min (${pct(m)})` };
+    }
     return null;
   }
+}
+
+/** Raw token amount for a fraction of a holding (exact integer math). */
+export function fractionOf(tokensRaw: bigint, fraction: number): bigint {
+  if (fraction >= 1) return tokensRaw;
+  return (tokensRaw * BigInt(Math.round(fraction * 1_000_000))) / 1_000_000n;
 }

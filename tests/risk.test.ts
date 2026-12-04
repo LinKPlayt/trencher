@@ -1,48 +1,186 @@
 import { describe, expect, it } from 'vitest';
-import { Portfolio } from '../src/portfolio/portfolio.js';
-import { RiskManager } from '../src/risk/riskManager.js';
+import { parseTakeProfitLevels, type RiskConfig } from '../src/config.js';
+import { Controls } from '../src/control/controls.js';
+import { Portfolio, remainingCost } from '../src/portfolio/portfolio.js';
+import { fractionOf, RiskManager } from '../src/risk/riskManager.js';
+import { openDb } from '../src/store/db.js';
 
-const cfg = { positionSizeSol: 0.1, maxOpenPositions: 2, maxDailyLossSol: 0.15, takeProfitPct: 50, stopLossPct: 25, maxHoldMinutes: 60, slippageBps: 300 };
-const rm = () => new RiskManager(cfg, '/nonexistent/KILL');
-const pos = (mint: string, openedAt = Date.now()) => ({ mint, symbol: mint, tokenAmountRaw: '1000', entrySol: 0.1, openedAt });
+const MIN = 60_000;
+const NOW = Date.UTC(2026, 11, 4, 12);
 
-describe('RiskManager', () => {
-  it('caps open positions', () => {
-    const pf = new Portfolio(null, 1);
-    pf.open(pos('A')); pf.open(pos('B'));
-    expect(rm().canOpen(pf).ok).toBe(false);
-  });
+const cfg: RiskConfig = {
+  positionSizeSol: 0.1, sizeByConviction: true, maxOpenPositions: 2, maxExposureSol: 0.3, maxDailyLossSol: 0.15,
+  maxEntriesPerDay: 5, lossStreakLimit: 3, lossStreakCooldownMinutes: 60, slippageBps: 300,
+  stopLossPct: 25, takeProfitLevels: parseTakeProfitLevels('50:0.5,150:0.5', 50), breakevenAfterTp: true,
+  trailingActivatePct: 40, trailingStopPct: 25, maxHoldMinutes: 120, staleAfterMinutes: 45, staleMaxMovePct: 10,
+  liquidityDropExitPct: 35,
+};
+const setup = (cash = 1, c: Partial<RiskConfig> = {}) => {
+  const db = openDb(':memory:');
+  const controls = new Controls(db);
+  return { db, pf: new Portfolio(db, 'paper', cash), controls, rm: new RiskManager({ ...cfg, ...c }, controls) };
+};
+const buy = (pf: Portfolio, mint: string, at = NOW, cost = 0.1, extra = {}) =>
+  pf.open({ mint, symbol: mint, tokensRaw: 1_000_000n, costSol: cost, openedAt: at, ...extra });
 
-  it('halts after the daily loss limit', () => {
-    const pf = new Portfolio(null, 1);
-    pf.open(pos('A')); pf.close('A', 0.02, 'sl');
-    pf.open(pos('B')); pf.close('B', 0.02, 'sl');
-    expect(pf.realisedPnlToday()).toBeCloseTo(-0.16);
-    expect(rm().canOpen(pf).reason).toMatch(/daily loss/);
-  });
-
-  it('refuses when cash is short', () => {
-    expect(rm().canOpen(new Portfolio(null, 0.05)).ok).toBe(false);
-  });
-
-  it('exit rules: TP, SL, time', () => {
-    const p = { ...pos('A'), peakSol: 0.1, lastValueSol: 0.1 };
-    expect(rm().exitReason(p, 0.16)).toMatch(/take profit/);
-    expect(rm().exitReason(p, 0.07)).toMatch(/stop loss/);
-    expect(rm().exitReason(p, 0.11)).toBeNull();
-    expect(rm().exitReason({ ...p, openedAt: Date.now() - 61 * 60_000 }, 0.11)).toMatch(/max hold/);
-  });
-});
-
-describe('Portfolio', () => {
-  it('tracks cash and equity through a round trip', () => {
-    const pf = new Portfolio(null, 1);
-    pf.open(pos('A'));
+describe('Portfolio (SQL)', () => {
+  it('tracks cash, equity and PnL through a round trip, and survives a reload', () => {
+    const { db, pf } = setup();
+    buy(pf, 'A');
     expect(pf.cashSol).toBeCloseTo(0.9);
     pf.mark('A', 0.2);
     expect(pf.equitySol()).toBeCloseTo(1.1);
-    const t = pf.close('A', 0.2, 'tp');
+    expect(pf.get('A')!.lastMultiple).toBeCloseTo(2);
+
+    const reloaded = new Portfolio(db, 'paper', 99);
+    expect(reloaded.cashSol).toBeCloseTo(0.9); // starting balance only applies to a fresh book
+    expect(reloaded.positions.map((p) => p.mint)).toEqual(['A']);
+
+    const t = pf.close('A', 0.2, 'tp', { at: NOW });
     expect(t.pnlPct).toBeCloseTo(100);
     expect(pf.cashSol).toBeCloseTo(1.1);
+    expect(pf.closedTrades()).toHaveLength(1);
+    expect(db.all('SELECT side FROM fills ORDER BY id')).toEqual([{ side: 'buy' }, { side: 'sell' }]);
+  });
+
+  it('keeps paper and live books separate', () => {
+    const { db, pf } = setup();
+    buy(pf, 'A');
+    const live = new Portfolio(db, 'live', 0);
+    expect(live.positions).toHaveLength(0);
+    expect(live.cashSol).toBe(0);
+  });
+
+  it('partial sells realise proceeds and scale the remaining cost basis', () => {
+    const { pf } = setup();
+    buy(pf, 'A');
+    pf.mark('A', 0.16);
+    expect(pf.sell('A', fractionOf(1_000_000n, 0.5), 0.08, 'tp1')).toBeNull();
+    const p = pf.get('A')!;
+    expect(p.tokensHeld).toBe('500000');
+    expect(remainingCost(p)).toBeCloseTo(0.05);
+    expect(p.lastValueSol).toBeCloseTo(0.08);
+    expect(pf.exposureSol()).toBeCloseTo(0.05);
+    pf.mark('A', 0.08); // same price per token -> multiple stays 1.6
+    expect(pf.get('A')!.lastMultiple).toBeCloseTo(1.6);
+    const t = pf.close('A', 0.04, 'stop');
+    expect(t.proceedsSol).toBeCloseTo(0.12);
+    expect(t.pnlSol).toBeCloseTo(0.02);
+  });
+});
+
+describe('RiskManager: entry gate and sizing', () => {
+  it('caps open positions', () => {
+    const { pf, rm } = setup();
+    buy(pf, 'A'); buy(pf, 'B');
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/max open positions/);
+  });
+
+  it('halts after the daily loss limit', () => {
+    const { pf, rm } = setup(1, { lossStreakLimit: 0 });
+    buy(pf, 'A'); pf.close('A', 0.02, 'sl', { at: NOW });
+    buy(pf, 'B'); pf.close('B', 0.02, 'sl', { at: NOW });
+    expect(pf.realisedPnlToday(NOW)).toBeCloseTo(-0.16);
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/daily loss/);
+  });
+
+  it('cools down after a losing streak, then resumes', () => {
+    const { pf, rm } = setup(5, { maxDailyLossSol: 10 });
+    for (const m of ['A', 'B', 'C']) { buy(pf, m, NOW - 10 * MIN); pf.close(m, 0.09, 'sl', { at: NOW - 5 * MIN }); }
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/3 losses in a row/);
+    expect(rm.canOpen(pf, NOW + 60 * MIN).ok).toBe(true);
+  });
+
+  it('caps entries per day', () => {
+    const { pf, rm } = setup(5, { maxEntriesPerDay: 2, maxOpenPositions: 10 });
+    buy(pf, 'A'); pf.close('A', 0.1, 'x', { at: NOW });
+    buy(pf, 'B'); pf.close('B', 0.1, 'x', { at: NOW });
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/max entries per day/);
+  });
+
+  it('pause and kill switch block entries', () => {
+    const { pf, rm, controls } = setup();
+    controls.pause('testing');
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/paused \(testing\)/);
+    controls.resume();
+    expect(rm.canOpen(pf, NOW).ok).toBe(true);
+    controls.kill();
+    expect(rm.canOpen(pf, NOW).reason).toMatch(/kill switch/);
+    controls.resume();
+    expect(controls.state().killed).toBe(true); // resume does not clear a kill
+    controls.reset();
+    expect(rm.canOpen(pf, NOW).ok).toBe(true);
+  });
+
+  it('sizes by conviction within exposure and cash', () => {
+    const { pf, rm } = setup(1);
+    expect(rm.positionSize(pf, 0)).toBeCloseTo(0.05);
+    expect(rm.positionSize(pf, 1)).toBeCloseTo(0.15);
+    buy(pf, 'A', NOW, 0.2);
+    expect(rm.positionSize(pf, 1)).toBeCloseTo(0.1); // 0.3 exposure cap - 0.2 open
+    buy(pf, 'B', NOW, 0.06);
+    expect(rm.positionSize(pf, 1)).toBe(0); // 0.04 left < minimum 0.05
+    expect(rm.canOpen(pf, NOW).ok).toBe(false);
+  });
+
+  it('refuses when cash is short', () => {
+    const { pf, rm } = setup(0.04);
+    expect(rm.canOpen(pf, NOW).ok).toBe(false);
+  });
+});
+
+describe('RiskManager: exits', () => {
+  const position = (state = {}, peak = 1, openedAt = NOW) => {
+    const { pf, rm, controls } = setup();
+    const p = buy(pf, 'A', openedAt, 0.1, { state });
+    p.peakMultiple = peak;
+    return { p, rm, controls };
+  };
+
+  it('stop loss, then break-even stop after a take-profit', () => {
+    const { p, rm } = position();
+    expect(rm.exitAction(p, 0.07, {}, NOW)).toMatchObject({ fraction: 1, reason: expect.stringMatching(/^stop loss/) });
+    expect(rm.exitAction(p, 0.09, {}, NOW)).toBeNull();
+    p.state.breakeven = true;
+    expect(rm.exitAction(p, 0.099, {}, NOW)?.reason).toMatch(/break-even stop/);
+  });
+
+  it('take-profit ladder sells fractions level by level', () => {
+    const { p, rm } = position();
+    expect(rm.exitAction(p, 0.155, {}, NOW)).toMatchObject({ fraction: 0.5, tpLevel: 1 });
+    p.state.tpFilled = 1;
+    expect(rm.exitAction(p, 0.2, {}, NOW)).toBeNull();
+    expect(rm.exitAction(p, 0.26, {}, NOW)).toMatchObject({ fraction: 0.5, tpLevel: 2 });
+  });
+
+  it('trailing stop from the peak once activated', () => {
+    const { p, rm } = position({ tpFilled: 2, breakeven: true }, 3);
+    expect(rm.exitAction(p, 0.25, {}, NOW)).toBeNull(); // 2.5x, within 25% of a 3x peak
+    expect(rm.exitAction(p, 0.2, {}, NOW)?.reason).toMatch(/trailing stop/);
+  });
+
+  it('exits when pool liquidity is being pulled', () => {
+    const { p, rm } = position({ entryLiquidityUsd: 50_000 });
+    expect(rm.exitAction(p, 0.1, { liquidityUsd: 40_000 }, NOW)).toBeNull();
+    expect(rm.exitAction(p, 0.1, { liquidityUsd: 20_000 }, NOW)?.reason).toMatch(/liquidity dropped 60%/);
+  });
+
+  it('time exits: stale positions and max hold', () => {
+    const { p, rm } = position({}, 1, NOW - 50 * MIN);
+    expect(rm.exitAction(p, 0.105, {}, NOW)?.reason).toMatch(/stale/);
+    expect(rm.exitAction(p, 0.13, {}, NOW)).toBeNull(); // moving: keep
+    expect(rm.exitAction({ ...p, openedAt: NOW - 121 * MIN }, 0.13, {}, NOW)?.reason).toMatch(/max hold/);
+  });
+
+  it('kill switch exits everything', () => {
+    const { p, rm, controls } = position();
+    controls.kill();
+    expect(rm.exitAction(p, 0.12, {}, NOW)?.reason).toBe('kill switch');
+  });
+
+  it('parses take-profit ladders', () => {
+    expect(parseTakeProfitLevels('150:0.5, 50:0.25', 50)).toEqual([{ gainPct: 50, sellFraction: 0.25 }, { gainPct: 150, sellFraction: 0.5 }]);
+    expect(parseTakeProfitLevels('', 40)).toEqual([{ gainPct: 40, sellFraction: 1 }]);
+    expect(() => parseTakeProfitLevels('50:2', 0)).toThrow();
   });
 });

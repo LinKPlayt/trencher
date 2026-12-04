@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import bs58 from 'bs58';
 import { LAMPORTS_PER_SOL } from '../constants.js';
 import { ReconnectingWs } from './ws.js';
@@ -6,11 +5,17 @@ import type { CurveTrade, DiscoverySource, LaunchEvent, SourceStats } from './ty
 
 export const PUMP_FUN_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 
-const disc = (name: string) => createHash('sha256').update(`event:${name}`).digest().subarray(0, 8);
-const D_CREATE = disc('CreateEvent');
-const D_COMPLETE = disc('CompleteEvent');
-const D_MIGRATED = disc('CompletePumpAmmMigrationEvent');
-const D_TRADE = disc('TradeEvent');
+/** Anchor event discriminators: sha256("event:<Name>")[0..8] (precomputed; verified in tests). */
+export const DISCRIMINATORS = {
+  CreateEvent: [27, 114, 169, 77, 222, 235, 99, 118],
+  CompleteEvent: [95, 114, 97, 156, 212, 46, 152, 8],
+  CompletePumpAmmMigrationEvent: [189, 233, 93, 185, 92, 148, 234, 148],
+  TradeEvent: [189, 219, 127, 211, 78, 230, 97, 238],
+} as const;
+const D_CREATE = Buffer.from(DISCRIMINATORS.CreateEvent);
+const D_COMPLETE = Buffer.from(DISCRIMINATORS.CompleteEvent);
+const D_MIGRATED = Buffer.from(DISCRIMINATORS.CompletePumpAmmMigrationEvent);
+const D_TRADE = Buffer.from(DISCRIMINATORS.TradeEvent);
 
 class Reader {
   o = 8; // skip discriminator

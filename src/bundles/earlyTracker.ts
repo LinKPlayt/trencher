@@ -2,6 +2,7 @@ import type { TradeSink } from '../discovery/pumpfunChain.js';
 import type { CurveTrade, LaunchEvent } from '../discovery/types.js';
 import type { EarlyActivity, EarlyBuyer } from '../types.js';
 import type { SniperRegistry } from './snipers.js';
+import { type Timer, unref } from '../timers.js';
 
 /** Extra slots to wait past the window before closing it (notifications can arrive slightly out of order). */
 const CLOSE_MARGIN_SLOTS = 4;
@@ -64,7 +65,7 @@ export function summarizeEarly(
  */
 export class EarlyTradeTracker implements TradeSink {
   private pending = new Map<string, Pending>();
-  private timer: NodeJS.Timeout;
+  private timer: Timer;
   private listeners: ((mint: string, early: EarlyActivity, creator?: string) => void)[] = [];
   windowsClosed = 0;
 
@@ -78,7 +79,7 @@ export class EarlyTradeTracker implements TradeSink {
     },
   ) {
     this.timer = setInterval(() => this.closeStale(), 5_000);
-    this.timer.unref();
+    unref(this.timer);
   }
 
   stop() { clearInterval(this.timer); }

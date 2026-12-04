@@ -17,7 +17,10 @@ export interface WatchEntry {
   listedAt?: number;
   firstSeenAt: number;
   devWallets?: string[];
-  /** First-blocks trading record (chain source). */
+  /** Create transaction (pump.fun launch): lets early trades be rebuilt from blocks later. */
+  createSignature?: string;
+  createSlot?: number;
+  /** First-blocks trading record (live chain stream, or rebuilt from blocks). */
   early?: EarlyActivity;
   sources: SourceId[];
   state: WatchState;
@@ -104,6 +107,8 @@ export class Watchlist {
     switch (e.kind) {
       case 'launch':
         entry.launchedAt ??= at;
+        entry.createSignature ??= e.signature;
+        entry.createSlot ??= e.slot;
         if (this.o.entryOnBondingCurve) this.queue(entry, at + this.o.minAgeMs);
         break;
       case 'graduation':

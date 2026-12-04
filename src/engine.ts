@@ -1,17 +1,20 @@
 import type { Config } from './config.js';
-import { bestMarket, getPairsBatch } from './data/dexscreener.js';
+import type { Controls } from './control/controls.js';
+import { bestMarket, getPairsBatch, type DsPair } from './data/dexscreener.js';
 import type { JupiterClient } from './data/jupiter.js';
 import type { BundleAnalyzer } from './bundles/analysis.js';
+import type { EarlyBlockReconstructor } from './bundles/earlyBlocks.js';
 import type { DiscoveryHub } from './discovery/hub.js';
 import type { WatchEntry } from './discovery/watchlist.js';
 import { withCreatorIntel } from './discovery/launchInfo.js';
 import type { Executor } from './execution/executor.js';
+import type { Journal, OutcomeTracker } from './journal/journal.js';
 import { log } from './logger.js';
-import type { Portfolio } from './portfolio/portfolio.js';
-import type { RiskManager } from './risk/riskManager.js';
+import type { ClosedTrade, Portfolio, Position } from './portfolio/portfolio.js';
+import { fractionOf, type RiskManager } from './risk/riskManager.js';
 import { failures } from './safety/index.js';
 import { preScreen, screenToken, type ScreenResult } from './safety/screener.js';
-import type { Strategy } from './strategy/strategy.js';
+import type { Decision, Strategy } from './strategy/strategy.js';
 import type { LaunchInfo, TokenSnapshot } from './types.js';
 
 export interface EngineDeps {
@@ -23,6 +26,15 @@ export interface EngineDeps {
   strategy: Strategy;
   hub: DiscoveryHub;
   bundles?: BundleAnalyzer;
+  journal?: Journal;
+  outcomes?: OutcomeTracker;
+  controls?: Controls;
+  /** Rebuilds early trades over RPC for launches the live chain stream didn't see. */
+  earlyBlocks?: EarlyBlockReconstructor;
+  /** Live mode: sync cash and holdings with the chain (run on the first tick, then periodically). */
+  reconcile?: () => Promise<void>;
+  /** Batched market data (injectable for tests). */
+  fetchPairs?: (mints: string[]) => Promise<Map<string, DsPair[]>>;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -30,47 +42,71 @@ const REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
 /** Max watchlist entries pre-screened per tick (one batched DexScreener call per 30). */
 const PRESCREEN_PER_TICK = 30;
 const STATUS_EVERY_TICKS = 20;
+const OUTCOMES_EVERY_TICKS = 4;
+const RECONCILE_EVERY_TICKS = 20;
+/** Sell everything instead of leaving a position smaller than this (SOL). */
+const DUST_SOL = 0.003;
+/** After this many consecutive failed valuations with no pool left, write the position off. */
+const WRITE_OFF_AFTER_FAILURES = 20;
+
+export interface EngineStatus {
+  mode: string;
+  strategy: string;
+  ticks: number;
+  lastTickAt?: number;
+  lastTickMs?: number;
+  cash: number;
+  equity: number;
+  exposure: number;
+  open: number;
+  pnlToday: number;
+  controls?: ReturnType<Controls['state']>;
+  gate: { ok: boolean; reason: string };
+}
 
 export class Engine {
-  private running = false;
   private ticks = 0;
+  private ticking = false;
+  private lastTickAt?: number;
+  private lastTickMs?: number;
   /** Mints with a sell in progress - prevents a tick and a rug alert selling the same position twice. */
   private selling = new Set<string>();
+  private fetchPairs: (mints: string[]) => Promise<Map<string, DsPair[]>>;
 
   constructor(private d: EngineDeps) {
+    this.fetchPairs = d.fetchPairs ?? getPairsBatch;
     d.hub.onRug((r) => {
+      this.d.journal?.markRugged(r.mint);
       if (!this.d.portfolio.holds(r.mint)) return;
       log.warn(`RUG ALERT on held token ${r.mint} - emergency exit`, { creator: r.creator, liquidityPulledUsd: r.liquidityPulledUsd });
-      void this.exit(r.mint, 'rug detected (RugCheck feed)');
+      void this.exit(r.mint, 1, 'rug detected (RugCheck feed)');
     });
   }
 
-  async run(): Promise<void> {
-    this.running = true;
-    this.d.hub.start();
-    const stop = () => {
-      if (!this.running) { log.warn('forced exit'); process.exit(1); }
-      log.info('stopping after current tick... (Ctrl+C again to force)');
-      this.running = false;
-      this.d.hub.flush();
-    };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
-    // SQLite writes are synchronous, so this final save works even on an abrupt exit.
-    process.once('exit', () => this.d.hub.flush());
+  start() { this.d.hub.start(); }
+  stop() { this.d.hub.stop(); }
 
-    while (this.running) {
-      const started = Date.now();
-      try { await this.tick(); } catch (err) { log.error('tick failed', { err: String(err) }); }
-      const wait = this.d.cfg.engine.loopIntervalSeconds * 1000 - (Date.now() - started);
-      if (this.running && wait > 0) await new Promise((r) => setTimeout(r, wait));
+  /** One engine cycle. Safe to call from a loop (Node) or an alarm (Durable Object); overlapping calls are skipped. */
+  async tick(): Promise<void> {
+    if (this.ticking) { log.debug('previous tick still running - skipped'); return; }
+    this.ticking = true;
+    const started = Date.now();
+    try {
+      await this.tickInner();
+    } finally {
+      this.ticking = false;
+      this.lastTickAt = started;
+      this.lastTickMs = Date.now() - started;
     }
-    this.d.hub.stop();
   }
 
-  async tick(): Promise<void> {
+  private async tickInner() {
     this.ticks++;
+    if (this.d.reconcile && this.ticks % RECONCILE_EVERY_TICKS === 1) {
+      try { await this.d.reconcile(); } catch (err) { log.warn('reconcile failed', { err: String(err) }); }
+    }
     await this.manageOpenPositions();
+    if (this.ticks % OUTCOMES_EVERY_TICKS === 1) await this.d.outcomes?.run();
     if (this.ticks % STATUS_EVERY_TICKS === 1) this.logStatus();
 
     const gate = this.d.risk.canOpen(this.d.portfolio);
@@ -81,14 +117,40 @@ export class Engine {
 
     const candidates = await this.findCandidates();
     if (candidates.length === 0) return;
-    const slots = this.d.cfg.risk.maxOpenPositions - this.d.portfolio.positions.length;
-    const picks = await this.d.strategy.pickEntries(candidates, slots);
+    const pf = this.d.portfolio;
+    const decisions = await this.decide(candidates);
+    const buys = decisions.filter((x) => x.action === 'buy').sort((a, b) => b.conviction - a.conviction);
+    const byMint = new Map(candidates.map((c) => [c.snapshot.mint, c]));
 
-    for (const pick of picks) {
-      if (!this.d.risk.canOpen(this.d.portfolio).ok) break;
-      await this.enter(pick.mint, pick.symbol, `${this.d.strategy.name}: ${pick.rationale}`);
+    let entered = 0;
+    for (const pick of buys) {
+      const g = this.d.risk.canOpen(pf);
+      if (!g.ok) { log.info(`skip ${pick.symbol}: ${g.reason}`); break; }
+      const size = this.d.risk.positionSize(pf, pick.conviction);
+      if (size <= 0) break;
+      if (await this.enter(pick, size, byMint.get(pick.mint))) entered++;
     }
-    log.info('tick done', { passed: candidates.length, entered: picks.length, ...this.summary() });
+    log.info('tick done', { passed: candidates.length, buys: buys.length, entered, ...this.summary() });
+  }
+
+  private async decide(candidates: ScreenResult[]): Promise<Decision[]> {
+    const pf = this.d.portfolio;
+    let decisions: Decision[];
+    try {
+      decisions = await this.d.strategy.decide(candidates, {
+        slots: this.d.cfg.risk.maxOpenPositions - pf.positions.length,
+        now: Date.now(),
+        recentTrades: pf.closedTrades(10).map((t) => ({ symbol: t.symbol, pnlPct: +t.pnlPct.toFixed(1), reason: t.reason })),
+      });
+    } catch (err) {
+      log.warn(`strategy ${this.d.strategy.name} failed - no entries this tick`, { err: String(err) });
+      return [];
+    }
+    for (const x of decisions) {
+      this.d.journal?.recordDecision({ mint: x.mint, symbol: x.symbol, strategy: this.d.strategy.name, action: x.action,
+        conviction: x.conviction, rationale: x.rationale, data: x.data });
+    }
+    return decisions;
   }
 
   launchInfo(e: WatchEntry): LaunchInfo {
@@ -102,14 +164,14 @@ export class Engine {
   /**
    * 1. Take due watchlist entries.
    * 2. One batched DexScreener call -> stage-1 pre-screen (liquidity, age, launch context). No per-token API calls.
-   * 3. Full RugCheck + Jupiter screening only for survivors, capped per tick to respect rate limits.
+   * 3. Full RugCheck + bundle + Jupiter screening only for survivors, capped per tick to respect rate limits.
    */
   private async findCandidates(): Promise<ScreenResult[]> {
     const { watchlist } = this.d.hub;
     const due = watchlist.due(Date.now(), PRESCREEN_PER_TICK).filter((e) => !this.d.portfolio.holds(e.mint));
     if (due.length === 0) return [];
 
-    const pairs = await getPairsBatch(due.map((e) => e.mint));
+    const pairs = await this.fetchPairs(due.map((e) => e.mint));
     const survivors: { entry: WatchEntry; pre: ReturnType<typeof bestMarket>; launch: LaunchInfo }[] = [];
     for (const entry of due) {
       const pre = bestMarket(entry.mint, pairs.get(entry.mint) ?? []);
@@ -125,12 +187,17 @@ export class Engine {
 
     const passed: ScreenResult[] = [];
     for (const { entry, pre, launch } of survivors.slice(0, this.d.cfg.discovery.maxScreensPerTick)) {
+      if (!entry.early && this.d.earlyBlocks) {
+        const early = await this.d.earlyBlocks.reconstruct(entry);
+        if (early) watchlist.setEarly(entry.mint, early);
+      }
       const r = await screenToken(entry.mint, this.d.cfg, this.d.jup, {
         prefetched: pre, launch, creators: this.d.hub.creators,
         bundles: this.d.bundles, early: entry.early, devWallets: entry.devWallets,
       });
       if (!entry.creator && r.snapshot.launch?.creator) entry.creator = r.snapshot.launch.creator;
       watchlist.recordCheck(entry.mint, failures(r.verdict));
+      if (r.stoppedAt !== 'error') this.d.journal?.recordScreening(r, entry.graduatedAt ? 'graduation' : entry.listedAt ? 'listing' : 'launch');
       if (r.verdict.safe) {
         log.info(`PASS ${r.snapshot.symbol}`, { mint: entry.mint, score: r.verdict.score, graduated: !!entry.graduatedAt, sources: entry.sources });
         passed.push(r);
@@ -142,49 +209,107 @@ export class Engine {
     return passed;
   }
 
-  private async enter(mint: string, symbol: string, why: string) {
-    const size = this.d.risk.positionSize();
+  private async enter(pick: Decision, size: number, screened?: ScreenResult): Promise<boolean> {
+    const { mint, symbol } = pick;
     try {
       const fill = await this.d.executor.buy(mint, size);
-      this.d.portfolio.open({ mint, symbol, tokenAmountRaw: fill.tokenAmountRaw.toString(), entrySol: fill.solSpent, openedAt: Date.now() });
+      if (fill.tokenAmountRaw <= 0n) throw new Error('buy returned no tokens');
+      const m = screened?.snapshot.market;
+      this.d.portfolio.open({
+        mint, symbol, tokensRaw: fill.tokenAmountRaw, costSol: fill.solSpent, strategy: this.d.strategy.name,
+        conviction: pick.conviction, route: fill.route, signature: fill.signature, reason: pick.rationale,
+        state: { entryLiquidityUsd: m?.liquidityUsd, entryPriceUsd: m?.priceUsd },
+      });
       this.d.hub.watchlist.drop(mint, 'bought');
-      log.info(`BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL`, { mint, route: fill.route, why });
+      log.info(`BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL`, { mint, conviction: +pick.conviction.toFixed(2), route: fill.route, sig: fill.signature, why: pick.rationale });
+      return true;
     } catch (err) {
       log.warn(`buy failed ${symbol}`, { mint, err: String(err) });
+      return false;
     }
   }
 
   private async manageOpenPositions() {
-    for (const p of [...this.d.portfolio.positions]) {
+    const pf = this.d.portfolio;
+    const positions = [...pf.positions];
+    if (positions.length === 0) return;
+
+    // One batched call gives current liquidity for every position (LP-pull detection).
+    let pairs = new Map<string, DsPair[]>();
+    try { pairs = await this.fetchPairs(positions.map((p) => p.mint)); } catch (err) { log.debug('position market fetch failed', { err: String(err) }); }
+
+    for (const p of positions) {
       if (this.selling.has(p.mint)) continue;
+      const market = bestMarket(p.mint, pairs.get(p.mint) ?? []).market;
+      if (market) pf.updateState(p.mint, { lastLiquidityUsd: market.liquidityUsd, lastPriceUsd: market.priceUsd });
       try {
-        if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 'rug detected (RugCheck feed)'); continue; }
-        const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokenAmountRaw));
-        this.d.portfolio.mark(p.mint, value);
-        const reason = this.d.risk.exitReason(p, value);
-        if (reason) await this.exit(p.mint, reason);
+        if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 1, 'rug detected (RugCheck feed)'); continue; }
+        const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
+        if (p.state.valuationFailures) pf.updateState(p.mint, { valuationFailures: 0 });
+        pf.mark(p.mint, value);
+        const action = this.d.risk.exitAction(pf.get(p.mint)!, value, { liquidityUsd: market?.liquidityUsd, priceUsd: market?.priceUsd });
+        if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
         // A failing sell quote on a held token is itself a red flag - surface it loudly.
-        log.warn(`could not value ${p.symbol}`, { mint: p.mint, err: String(err) });
+        const failuresNow = (p.state.valuationFailures ?? 0) + 1;
+        pf.updateState(p.mint, { valuationFailures: failuresNow });
+        log.warn(`could not value ${p.symbol} (${failuresNow}x)`, { mint: p.mint, err: String(err) });
+        if (failuresNow >= WRITE_OFF_AFTER_FAILURES && (!market || market.liquidityUsd < 100)) {
+          const t = pf.writeOff(p.mint, 'no sell route and no pool');
+          log.error(`WRITE-OFF ${p.symbol}: no sell route for ${failuresNow} ticks and no pool`, { pnlSol: +t.pnlSol.toFixed(4) });
+        }
       }
     }
   }
 
-  private async exit(mint: string, reason: string) {
-    const p = this.d.portfolio.positions.find((x) => x.mint === mint);
-    if (!p || this.selling.has(mint)) return;
+  /** Sells a fraction (1 = all) of a position. */
+  async exit(mint: string, fraction: number, reason: string, tpLevel?: number): Promise<ClosedTrade | null> {
+    const pf = this.d.portfolio;
+    const p = pf.get(mint);
+    if (!p || this.selling.has(mint)) return null;
     this.selling.add(mint);
     try {
-      const fill = await this.d.executor.sell(mint, BigInt(p.tokenAmountRaw));
-      const t = this.d.portfolio.close(mint, fill.solReceived, reason);
-      // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
-      if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
-      log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +t.pnlSol.toFixed(4), pnlPct: +t.pnlPct.toFixed(1) });
+      const held = BigInt(p.tokensHeld);
+      let amount = fractionOf(held, fraction);
+      // Don't leave dust behind: if what remains would be worth almost nothing, sell it all.
+      if (amount < held && p.lastValueSol * (1 - fraction) < DUST_SOL) amount = held;
+      const fill = await this.d.executor.sell(mint, amount);
+      const closed = pf.sell(mint, amount, fill.solReceived, reason, { route: fill.route, signature: fill.signature });
+      if (closed) {
+        // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
+        if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
+        log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +closed.pnlSol.toFixed(4), pnlPct: +closed.pnlPct.toFixed(1), sig: fill.signature });
+      } else {
+        if (tpLevel) pf.updateState(mint, { tpFilled: tpLevel, breakeven: p.state.breakeven || this.d.cfg.risk.breakevenAfterTp });
+        log.info(`SELL ${(fraction * 100).toFixed(0)}% ${p.symbol} ${reason}`, { solReceived: +fill.solReceived.toFixed(4), sig: fill.signature });
+      }
+      return closed;
     } catch (err) {
       log.warn(`sell failed ${p.symbol} (${reason})`, { mint, err: String(err) });
+      return null;
     } finally {
       this.selling.delete(mint);
     }
+  }
+
+  /** Kill switch: exit everything now. */
+  async exitAll(reason: string) {
+    for (const p of [...this.d.portfolio.positions]) await this.exit(p.mint, 1, reason);
+  }
+
+  positions(): readonly Position[] { return this.d.portfolio.positions; }
+
+  status(): EngineStatus {
+    return {
+      mode: this.d.portfolio.mode,
+      strategy: this.d.strategy.name,
+      ticks: this.ticks,
+      lastTickAt: this.lastTickAt,
+      lastTickMs: this.lastTickMs,
+      ...this.summary(),
+      controls: this.d.controls?.state(),
+      gate: this.d.risk.canOpen(this.d.portfolio),
+    };
   }
 
   private logStatus() {
@@ -199,6 +324,7 @@ export class Engine {
     return {
       cash: +pf.cashSol.toFixed(4),
       equity: +pf.equitySol().toFixed(4),
+      exposure: +pf.exposureSol().toFixed(4),
       open: pf.positions.length,
       pnlToday: +pf.realisedPnlToday().toFixed(4),
     };

@@ -1,4 +1,4 @@
-import type { DatabaseSync } from '../store/db.js';
+import type { Sql } from '../store/sql.js';
 
 const DAY = 24 * 3_600_000;
 
@@ -9,12 +9,10 @@ const DAY = 24 * 3_600_000;
  */
 export class SniperRegistry {
   private byWallet = new Map<string, Map<string, number>>(); // wallet -> creator -> last at
-  private ins?: ReturnType<DatabaseSync['prepare']>;
 
-  constructor(private db?: DatabaseSync, private genericAfterCreators = 5, now = Date.now()) {
+  constructor(private db?: Sql, private genericAfterCreators = 5, now = Date.now()) {
     if (!db) return;
-    this.ins = db.prepare('INSERT OR IGNORE INTO early_buys (wallet, mint, creator, at) VALUES (?, ?, ?, ?)');
-    const rows = db.prepare('SELECT wallet, creator, at FROM early_buys WHERE at >= ?').all(now - DAY) as { wallet: string; creator: string | null; at: number }[];
+    const rows = db.all<{ wallet: string; creator: string | null; at: number }>('SELECT wallet, creator, at FROM early_buys WHERE at >= ?', now - DAY);
     for (const r of rows) this.mem(r.wallet, r.creator ?? `?${r.wallet}`, r.at);
   }
 
@@ -26,7 +24,7 @@ export class SniperRegistry {
 
   record(wallet: string, mint: string, creator: string | undefined, at: number) {
     this.mem(wallet, creator ?? `?${mint}`, at);
-    this.ins?.run(wallet, mint, creator ?? null, Math.round(at));
+    this.db?.run('INSERT OR IGNORE INTO early_buys (wallet, mint, creator, at) VALUES (?, ?, ?, ?)', wallet, mint, creator ?? null, Math.round(at));
   }
 
   /** Distinct creators this wallet early-bought in the last 24h. */
@@ -47,7 +45,7 @@ export class SniperRegistry {
       for (const [c, at] of m) if (now - at > DAY) m.delete(c);
       if (m.size === 0) this.byWallet.delete(w);
     }
-    this.db?.prepare('DELETE FROM early_buys WHERE at < ?').run(now - 2 * DAY);
+    this.db?.run('DELETE FROM early_buys WHERE at < ?', now - 2 * DAY);
   }
 
   get size() { return this.byWallet.size; }

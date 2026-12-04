@@ -1,0 +1,96 @@
+import type { Config } from './config.js';
+import { Controls } from './control/controls.js';
+import { JupiterClient } from './data/jupiter.js';
+import { SolanaRpc } from './data/rpc.js';
+import { createDiscovery, type Discovery } from './discovery/index.js';
+import { Engine } from './engine.js';
+import type { Executor } from './execution/executor.js';
+import { LiveExecutor } from './execution/live.js';
+import { PaperExecutor } from './execution/paper.js';
+import { Signer } from './execution/signer.js';
+import { Journal, OutcomeTracker } from './journal/journal.js';
+import { log, setLogLevel } from './logger.js';
+import { Portfolio } from './portfolio/portfolio.js';
+import { RiskManager } from './risk/riskManager.js';
+import type { Sql } from './store/sql.js';
+import { AiStrategy } from './strategy/ai.js';
+import { MomentumStrategy } from './strategy/momentum.js';
+import type { Strategy } from './strategy/strategy.js';
+
+export interface App {
+  config: Config;
+  sql: Sql;
+  jup: JupiterClient;
+  executor: Executor;
+  live?: LiveExecutor;
+  portfolio: Portfolio;
+  controls: Controls;
+  risk: RiskManager;
+  strategy: Strategy;
+  journal: Journal;
+  discovery: Discovery;
+  engine: Engine;
+}
+
+export interface AppOptions {
+  /** Wallet secret (64-byte key) for live mode. Falls back to config.wallet.secretKey. */
+  secretKey?: string | Uint8Array;
+}
+
+/**
+ * Composes the whole trading system on top of a Sql handle. Shared by the Node runner and the
+ * Cloudflare Durable Object: everything runtime-specific (DB driver, timers loop, signals) stays outside.
+ */
+export async function createApp(config: Config, sql: Sql, opts: AppOptions = {}): Promise<App> {
+  setLogLevel(config.engine.logLevel);
+  const jup = new JupiterClient(config.engine.jupiterApiUrl, config.engine.jupiterApiKey);
+  const portfolio = new Portfolio(sql, config.mode, config.wallet.paperStartingSol);
+  const controls = new Controls(sql);
+  const journal = new Journal(sql, { shadow: config.journal.shadowTracking });
+  const discovery = createDiscovery(config, sql);
+
+  let executor: Executor;
+  let live: LiveExecutor | undefined;
+  if (config.mode === 'live') {
+    if (!config.live.acknowledged) {
+      throw new Error('TRADING_MODE=live requires LIVE_TRADING_ACK=I_UNDERSTAND_THIS_TRADES_REAL_MONEY');
+    }
+    const secret = opts.secretKey ?? config.wallet.secretKey;
+    if (!secret) throw new Error('TRADING_MODE=live requires a wallet secret (WALLET_SECRET_KEY or WALLET_KEYPAIR_PATH)');
+    const signer = await Signer.fromSecret(secret);
+    const sendRpc = config.sendRpcUrl !== config.rpcUrl ? new SolanaRpc(config.sendRpcUrl, 10) : undefined;
+    live = new LiveExecutor(jup, new SolanaRpc(config.rpcUrl, 10), signer, {
+      maxTradeSol: config.live.maxTradeSol,
+      maxDailySpendSol: config.live.maxDailySpendSol,
+      priorityFeeMaxLamports: config.live.priorityFeeMaxLamports,
+      slippageBps: config.risk.slippageBps,
+    }, () => portfolio.spentToday(), sendRpc);
+    executor = live;
+    log.warn(`LIVE TRADING ENABLED for wallet ${signer.address}`, { maxTradeSol: config.live.maxTradeSol, maxDailySpendSol: config.live.maxDailySpendSol });
+  } else {
+    executor = new PaperExecutor(jup, config.risk.slippageBps);
+  }
+
+  let strategy: Strategy = new MomentumStrategy();
+  if (config.strategy.kind === 'ai') {
+    if (!config.strategy.anthropicApiKey) {
+      log.warn('STRATEGY=ai but ANTHROPIC_API_KEY is not set - using momentum-v0');
+    } else {
+      strategy = new AiStrategy({
+        apiKey: config.strategy.anthropicApiKey,
+        model: config.strategy.aiModel,
+        minConviction: config.strategy.aiMinConviction,
+        maxCallsPerHour: config.strategy.aiMaxCallsPerHour,
+      });
+    }
+  }
+
+  const risk = new RiskManager(config.risk, controls);
+  const engine = new Engine({
+    cfg: config, jup, executor, portfolio, risk, strategy, controls, journal,
+    hub: discovery.hub, bundles: discovery.bundles, earlyBlocks: discovery.earlyBlocks,
+    outcomes: config.journal.shadowTracking ? new OutcomeTracker(journal) : undefined,
+    reconcile: live ? () => live.reconcile(portfolio) : undefined,
+  });
+  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine };
+}

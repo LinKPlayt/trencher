@@ -1,21 +1,17 @@
 import { originOf, type WatchEntry, type Watchlist } from '../discovery/watchlist.js';
-import { tx, type DatabaseSync } from './db.js';
+import type { Sql } from './sql.js';
 
 /** Persists the watchlist to SQLite: load on start, flush changed entries periodically and on shutdown. */
 export class WatchlistStore {
-  private upsert;
-  private del;
+  constructor(private db: Sql) {}
 
-  constructor(private db: DatabaseSync) {
-    this.upsert = db.prepare(`INSERT INTO watchlist (mint, state, next_check_at, origin_at, data, updated_at)
+  private static UPSERT = `INSERT INTO watchlist (mint, state, next_check_at, origin_at, data, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(mint) DO UPDATE SET state = excluded.state, next_check_at = excluded.next_check_at,
-        origin_at = excluded.origin_at, data = excluded.data, updated_at = excluded.updated_at`);
-    this.del = db.prepare('DELETE FROM watchlist WHERE mint = ?');
-  }
+        origin_at = excluded.origin_at, data = excluded.data, updated_at = excluded.updated_at`;
 
   load(maxAgeMs: number, now = Date.now()): WatchEntry[] {
-    const rows = this.db.prepare('SELECT data FROM watchlist WHERE origin_at >= ?').all(now - maxAgeMs) as { data: string }[];
+    const rows = this.db.all<{ data: string }>('SELECT data FROM watchlist WHERE origin_at >= ?', now - maxAgeMs);
     return rows.map((r) => {
       const e = JSON.parse(r.data) as WatchEntry;
       // JSON can't hold Infinity: it round-trips as null.
@@ -28,18 +24,18 @@ export class WatchlistStore {
   flush(w: Watchlist, now = Date.now()): number {
     const mints = w.takeDirty();
     if (mints.length === 0) return 0;
-    tx(this.db, () => {
+    this.db.transaction(() => {
       for (const m of mints) {
         const e = w.get(m);
-        if (!e) { this.del.run(m); continue; }
+        if (!e) { this.db.run('DELETE FROM watchlist WHERE mint = ?', m); continue; }
         const next = Number.isFinite(e.nextCheckAt) ? e.nextCheckAt : null;
-        this.upsert.run(m, e.state, next, Math.round(originOf(e)), JSON.stringify(e), now);
+        this.db.run(WatchlistStore.UPSERT, m, e.state, next, Math.round(originOf(e)), JSON.stringify(e), now);
       }
     });
     return mints.length;
   }
 
   deleteOlderThan(maxAgeMs: number, now = Date.now()) {
-    this.db.prepare("DELETE FROM watchlist WHERE origin_at < ? AND state != 'queued'").run(now - maxAgeMs);
+    this.db.run("DELETE FROM watchlist WHERE origin_at < ? AND state != 'queued'", now - maxAgeMs);
   }
 }

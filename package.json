@@ -15,9 +15,12 @@
     "wallet:new": "tsx src/cli/newWallet.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "watch": "tsx src/cli/watch.ts"
+    "watch": "tsx src/cli/watch.ts",
+    "report": "tsx src/cli/report.ts",
+    "ctl": "tsx src/cli/ctl.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@solana/web3.js": "^3.2.1",
     "bs58": "^6.0.0",
     "dotenv": "^18.0.10",

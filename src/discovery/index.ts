@@ -1,11 +1,12 @@
 import type { Config } from '../config.js';
 import { BundleAnalyzer } from '../bundles/analysis.js';
+import { EarlyBlockReconstructor } from '../bundles/earlyBlocks.js';
 import { EarlyTradeTracker } from '../bundles/earlyTracker.js';
 import { SniperRegistry } from '../bundles/snipers.js';
 import { WalletIntel } from '../bundles/walletIntel.js';
 import { SolanaRpc } from '../data/rpc.js';
 import { log } from '../logger.js';
-import { openDb, type DatabaseSync } from '../store/db.js';
+import type { Sql } from '../store/sql.js';
 import { WatchlistStore } from '../store/watchlistStore.js';
 import { CreatorRegistry } from './creators.js';
 import { RugFeed } from './rugFeed.js';
@@ -18,14 +19,16 @@ import { Watchlist } from './watchlist.js';
 
 export interface Discovery {
   hub: DiscoveryHub;
-  db: DatabaseSync;
   snipers: SniperRegistry;
+  rpc: SolanaRpc;
   early?: EarlyTradeTracker;
+  /** Present when EARLY_FROM_BLOCKS=true. */
+  earlyBlocks?: EarlyBlockReconstructor;
   /** Present when BUNDLE_ANALYSIS=true. */
   bundles?: BundleAnalyzer;
 }
 
-export function createDiscovery(cfg: Config): Discovery {
+export function createDiscovery(cfg: Config, db: Sql): Discovery {
   const sources: DiscoverySource[] = [];
   let chain: PumpFunChainSource | undefined;
   for (const id of cfg.discovery.sources) {
@@ -45,13 +48,12 @@ export function createDiscovery(cfg: Config): Discovery {
     maxChecks: 12,
   });
 
-  const db = openDb(cfg.dbPath);
   const store = new WatchlistStore(db);
   watchlist.restore(store.load(maxAgeMs));
   const creators = new CreatorRegistry(db);
   const snipers = new SniperRegistry(db, cfg.bundles.genericSniperCreators);
   const c = watchlist.counts();
-  log.info(`store: restored ${watchlist.size} watchlist entries (${c.queued} queued), ${creators.size} recent creators, ${creators.rugCount} known rugs, ${snipers.size} early-buyer wallets`, { db: cfg.dbPath });
+  log.info(`store: restored ${watchlist.size} watchlist entries (${c.queued} queued), ${creators.size} recent creators, ${creators.rugCount} known rugs, ${snipers.size} early-buyer wallets`);
 
   // Early-trade (bundle/sniper) tracking needs the chain stream: it is the only source with slots.
   let early: EarlyTradeTracker | undefined;
@@ -65,11 +67,15 @@ export function createDiscovery(cfg: Config): Discovery {
     });
     src.setTradeSink(early);
   } else {
-    log.warn('chain source disabled: no early-trade (bundle/sniper) tracking; funding-cluster analysis still runs');
+    log.info(`chain source disabled: early trades ${cfg.bundles.earlyFromBlocks ? 'rebuilt from blocks for candidates only' : 'not tracked'}`);
   }
 
+  const rpc = new SolanaRpc(cfg.rpcUrl, cfg.bundles.rpcMaxRps);
   const bundles = cfg.bundles.enabled
-    ? new BundleAnalyzer(new WalletIntel(new SolanaRpc(cfg.rpcUrl, cfg.bundles.rpcMaxRps), db), snipers, cfg.bundles.freshWalletTxs)
+    ? new BundleAnalyzer(new WalletIntel(rpc, db), snipers, cfg.bundles.freshWalletTxs)
+    : undefined;
+  const earlyBlocks = cfg.bundles.enabled && cfg.bundles.earlyFromBlocks
+    ? new EarlyBlockReconstructor(rpc, cfg.bundles.earlyWindowSlots, snipers)
     : undefined;
 
   const hub = new DiscoveryHub(sources, watchlist, {
@@ -80,5 +86,5 @@ export function createDiscovery(cfg: Config): Discovery {
     snipers,
     rugFeed: cfg.discovery.rugFeed ? (onRug) => new RugFeed(onRug) : undefined,
   });
-  return { hub, db, snipers, early, bundles };
+  return { hub, snipers, rpc, early, earlyBlocks, bundles };
 }

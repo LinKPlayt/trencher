@@ -1,4 +1,4 @@
-import type { DatabaseSync } from '../store/db.js';
+import type { Sql } from '../store/sql.js';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -43,38 +43,29 @@ export class CreatorRegistry {
   private rugsByCreator = new Map<string, RugTally>();
   private ruggedMints = new Map<string, RugEvent>();
   private observedSince: number;
-  private stmts?: {
-    insLaunch: ReturnType<DatabaseSync['prepare']>;
-    insRug: ReturnType<DatabaseSync['prepare']>;
-    countLaunches: ReturnType<DatabaseSync['prepare']>;
-  };
-
-  constructor(private db?: DatabaseSync, now = Date.now()) {
+  constructor(private db?: Sql, now = Date.now()) {
     this.observedSince = now;
-    if (!db) return;
-    this.stmts = {
-      insLaunch: db.prepare('INSERT OR IGNORE INTO creator_launches (creator, mint, launched_at, source) VALUES (?, ?, ?, ?)'),
-      insRug: db.prepare(`INSERT INTO rugs (mint, creator, rugged_at, platform, time_to_rug_min, liquidity_pulled_usd, many_rugged, source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(mint) DO UPDATE SET many_rugged = MAX(many_rugged, excluded.many_rugged), creator = COALESCE(rugs.creator, excluded.creator)`),
-      countLaunches: db.prepare('SELECT COUNT(*) AS n FROM creator_launches WHERE creator = ?'),
-    };
-    this.load(now);
+    if (db) this.load(now);
   }
+
+  private static INS_LAUNCH = 'INSERT OR IGNORE INTO creator_launches (creator, mint, launched_at, source) VALUES (?, ?, ?, ?)';
+  private static INS_RUG = `INSERT INTO rugs (mint, creator, rugged_at, platform, time_to_rug_min, liquidity_pulled_usd, many_rugged, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(mint) DO UPDATE SET many_rugged = MAX(many_rugged, excluded.many_rugged), creator = COALESCE(rugs.creator, excluded.creator)`;
 
   private load(now: number) {
     const db = this.db!;
-    const rows = db.prepare('SELECT creator, mint, launched_at FROM creator_launches WHERE launched_at >= ?')
-      .all(now - MEMORY_WINDOW_MS) as { creator: string; mint: string; launched_at: number }[];
+    const rows = db.all<{ creator: string; mint: string; launched_at: number }>(
+      'SELECT creator, mint, launched_at FROM creator_launches WHERE launched_at >= ?', now - MEMORY_WINDOW_MS);
     for (const r of rows) this.addLaunchMem(r.creator, r.mint, r.launched_at);
 
-    const first = db.prepare("SELECT MIN(launched_at) AS t FROM creator_launches WHERE source = 'observed'").get() as { t: number | null };
-    if (first.t) this.observedSince = Math.min(this.observedSince, first.t);
+    const first = db.get<{ t: number | null }>("SELECT MIN(launched_at) AS t FROM creator_launches WHERE source = 'observed'");
+    if (first?.t) this.observedSince = Math.min(this.observedSince, first.t);
 
-    const rugs = db.prepare('SELECT * FROM rugs').all() as {
+    const rugs = db.all<{
       mint: string; creator: string | null; rugged_at: number; platform: string | null; time_to_rug_min: number | null;
       liquidity_pulled_usd: number | null; many_rugged: number; source: RugEvent['source'];
-    }[];
+    }>('SELECT * FROM rugs');
     for (const r of rugs) {
       this.addRugMem({
         mint: r.mint, creator: r.creator ?? undefined, ruggedAt: r.rugged_at, platform: r.platform ?? undefined,
@@ -88,7 +79,7 @@ export class CreatorRegistry {
 
   recordLaunch(creator: string, mint: string, at: number, source: LaunchSourceKind = 'observed') {
     this.addLaunchMem(creator, mint, at);
-    this.stmts?.insLaunch.run(creator, mint, Math.round(at), source);
+    this.db?.run(CreatorRegistry.INS_LAUNCH, creator, mint, Math.round(at), source);
   }
 
   /** Merge a creator's token list from a RugCheck report (`creatorTokens`). */
@@ -100,8 +91,7 @@ export class CreatorRegistry {
         this.recordLaunch(creator, t.mint, at, 'rugcheck');
       }
     };
-    if (this.db) { this.db.exec('BEGIN'); try { write(); this.db.exec('COMMIT'); } catch (e) { this.db.exec('ROLLBACK'); throw e; } }
-    else write();
+    if (this.db) this.db.transaction(write); else write();
   }
 
   private addLaunchMem(creator: string, mint: string, at: number) {
@@ -123,7 +113,7 @@ export class CreatorRegistry {
   recordRug(r: RugEvent) {
     const isNew = !this.ruggedMints.has(r.mint);
     this.addRugMem(r);
-    this.stmts?.insRug.run(r.mint, r.creator ?? null, Math.round(r.ruggedAt), r.platform ?? null,
+    this.db?.run(CreatorRegistry.INS_RUG, r.mint, r.creator ?? null, Math.round(r.ruggedAt), r.platform ?? null,
       r.timeToRugMinutes ?? null, r.liquidityPulledUsd ?? null, r.manyRugged ? 1 : 0, r.source);
     return isNew;
   }
@@ -148,8 +138,8 @@ export class CreatorRegistry {
 
   profile(creator: string, now = Date.now()): CreatorProfile {
     const rug = this.rugsByCreator.get(creator);
-    const known = this.stmts
-      ? (this.stmts.countLaunches.get(creator) as { n: number }).n
+    const known = this.db
+      ? this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM creator_launches WHERE creator = ?', creator)?.n ?? 0
       : this.launches.get(creator)?.size ?? 0;
     return {
       creator,
@@ -171,7 +161,7 @@ export class CreatorRegistry {
       for (const [mint, at] of m) if (now - at > MEMORY_WINDOW_MS) m.delete(mint);
       if (m.size === 0) this.launches.delete(c);
     }
-    this.db?.prepare('DELETE FROM creator_launches WHERE launched_at < ?').run(now - HISTORY_DAYS * DAY);
+    this.db?.run('DELETE FROM creator_launches WHERE launched_at < ?', now - HISTORY_DAYS * DAY);
   }
 
   get size() { return this.launches.size; }
