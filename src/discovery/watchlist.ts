@@ -1,4 +1,4 @@
-import type { FilterResult } from '../types.js';
+import type { EarlyActivity, FilterResult } from '../types.js';
 import type { LaunchEvent, SourceId } from './types.js';
 
 export type WatchState = 'curve' | 'queued' | 'dropped';
@@ -16,6 +16,9 @@ export interface WatchEntry {
   graduatedAt?: number;
   listedAt?: number;
   firstSeenAt: number;
+  devWallets?: string[];
+  /** First-blocks trading record (chain source). */
+  early?: EarlyActivity;
   sources: SourceId[];
   state: WatchState;
   nextCheckAt: number;
@@ -41,7 +44,7 @@ export interface WatchlistOpts {
  */
 export const PERMANENT_FAILURES = new Set([
   'not_rugged', 'mint_authority', 'freeze_authority', 'token_extensions', 'serial_creator',
-  'creator_rugs', 'rug_feed',
+  'creator_rugs', 'rug_feed', 'funding_cluster',
 ]);
 
 const BACKOFF_BASE_MS = 2 * 60_000;
@@ -94,6 +97,7 @@ export class Watchlist {
     entry.devBuySol ??= e.devBuySol;
     entry.tokenProgram ??= e.tokenProgram;
     entry.pool ??= e.pool;
+    if (e.devWallets?.length) entry.devWallets = [...new Set([...(entry.devWallets ?? []), ...e.devWallets])];
     if (entry.platform === 'dexscreener' && e.platform !== 'dexscreener') entry.platform = e.platform;
     if (entry.state === 'dropped') return { entry, isNew };
 
@@ -158,6 +162,14 @@ export class Watchlist {
     entry.lastReason = reason;
     entry.nextCheckAt = Infinity;
     return 'dropped';
+  }
+
+  /** Attach the early-trading record when its window closes. */
+  setEarly(mint: string, early: EarlyActivity) {
+    const e = this.entries.get(mint);
+    if (!e) return;
+    e.early = early;
+    this.touch(mint);
   }
 
   /** Allow a dropped/curve token to be screened again at `at` (e.g. after a re-entry cooldown). */

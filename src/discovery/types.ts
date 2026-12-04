@@ -24,6 +24,23 @@ export interface LaunchEvent {
   marketCapSol?: number;
   tokenProgram?: string;
   pool?: string;
+  /** Slot of the event (chain source only) - anchors early-trade/bundle analysis. */
+  slot?: number;
+  /** Wallets that count as "the dev" for this launch: tx signer + declared creator. */
+  devWallets?: string[];
+  /** Total supply in base units (pump.fun: 1e15). */
+  supplyRaw?: string;
+}
+
+/** One buy/sell on a bonding curve, decoded from chain logs. */
+export interface CurveTrade {
+  mint: string;
+  wallet: string;
+  isBuy: boolean;
+  solLamports: bigint;
+  tokenAmountRaw: bigint;
+  slot: number;
+  signature: string;
 }
 
 export interface SourceStats {

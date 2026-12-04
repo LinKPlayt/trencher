@@ -11,7 +11,66 @@ export interface TokenSnapshot {
   tradability?: TradabilityData;
   /** Launch context from real-time discovery (absent for aggregator-only sightings). */
   launch?: LaunchInfo;
+  /** Bundle / funding-cluster analysis. */
+  bundle?: BundleData;
   fetchedAt: number;
+}
+
+/** One wallet's buying in the first blocks after a launch. */
+export interface EarlyBuyer {
+  wallet: string;
+  /** Slots after the create slot of this wallet's first buy (0 = same block as creation). */
+  firstSlotOffset: number;
+  /** % of total supply bought within the window (net of sells in the window). */
+  netPct: number;
+  isDev: boolean;
+  /** Bought in a transaction where another wallet also bought: coordinated by construction. */
+  sharedTx: boolean;
+}
+
+/** Raw record of the first blocks after a launch (chain source). Generic-bot exclusion happens at analysis. */
+export interface EarlyActivity {
+  createSlot: number;
+  windowSlots: number;
+  /** False if the chain stream reconnected during the window (some trades may be missing). */
+  complete: boolean;
+  buyers: EarlyBuyer[];
+  /** Transactions in which 2+ distinct wallets bought. */
+  multiWalletTxs: number;
+}
+
+export interface FundingCluster {
+  funder: string;
+  wallets: string[];
+  /** % of supply these wallets hold now (from top holders). */
+  holdingPct: number;
+  /** Funded by, or sharing a funder with, the dev. */
+  devLinked: boolean;
+}
+
+/** Bundle / sniper / funding-cluster analysis, computed at screening time. */
+export interface BundleData {
+  early?: {
+    complete: boolean;
+    /** % of supply bought in the creation block by non-dev, non-generic-bot wallets. */
+    bundlePct: number;
+    bundleWallets: string[];
+    /** % bought in the following slots of the window by non-dev, non-generic-bot wallets. */
+    sniperPct: number;
+    multiWalletTxs: number;
+    excludedBots: number;
+  };
+  /** % of supply held NOW by dev + bundle + sniper wallets. */
+  insiderHoldingPct: number;
+  clusters: FundingCluster[];
+  maxClusterPct: number;
+  devLinkedPct: number;
+  /** Share of the top-10 real holders that are fresh wallets. */
+  freshTop10Ratio: number;
+  /** Wallets we asked about / got an answer for (lookups can fail under RPC rate limits). */
+  walletsRequested: number;
+  walletsAnalyzed: number;
+  fundingResolved: number;
 }
 
 export interface LaunchInfo {

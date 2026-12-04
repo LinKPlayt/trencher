@@ -1,4 +1,6 @@
 import { log } from '../logger.js';
+import type { EarlyTradeTracker } from '../bundles/earlyTracker.js';
+import type { SniperRegistry } from '../bundles/snipers.js';
 import type { WatchlistStore } from '../store/watchlistStore.js';
 import { CreatorRegistry, type RugEvent } from './creators.js';
 import type { RugFeed } from './rugFeed.js';
@@ -11,6 +13,7 @@ export interface HubStats {
   watchlist: ReturnType<Watchlist['counts']> & { total: number };
   creatorsTracked: number;
   rugsKnown: number;
+  earlyWindows?: { open: number; closed: number };
   launches: number;
   graduations: number;
 }
@@ -21,6 +24,8 @@ export interface HubOptions {
   store?: WatchlistStore;
   flushIntervalMs?: number;
   maxAgeMs?: number;
+  early?: EarlyTradeTracker;
+  snipers?: SniperRegistry;
 }
 
 /**
@@ -69,6 +74,7 @@ export class DiscoveryHub {
   stop() {
     for (const s of this.sources) s.stop();
     this.rugFeed?.stop();
+    this.opts.early?.stop();
     for (const t of this.timers) clearInterval(t);
     this.flush();
   }
@@ -97,6 +103,8 @@ export class DiscoveryHub {
       if (e.kind === 'graduation') this.graduations++;
     }
     const { entry } = this.watchlist.ingest(e);
+    // Open the early-trade window as soon as the chain reports the create (needs its slot).
+    this.opts.early?.onLaunch(e);
     // Known-rugged tokens or creators never get queued.
     const rug = this.creators.isRugged(e.mint);
     if (rug && entry.state !== 'dropped') this.watchlist.drop(entry, 'rugged (rug feed)');
@@ -121,6 +129,7 @@ export class DiscoveryHub {
   private prune(now = Date.now()) {
     this.watchlist.prune(now);
     this.creators.prune(now);
+    this.opts.snipers?.prune(now);
     if (this.opts.store && this.opts.maxAgeMs) this.opts.store.deleteOlderThan(this.opts.maxAgeMs, now);
     for (const [k, t] of this.seenEvents) if (now - t > 24 * 3_600_000) this.seenEvents.delete(k);
   }
@@ -134,6 +143,7 @@ export class DiscoveryHub {
       watchlist: { ...this.watchlist.counts(), total: this.watchlist.size },
       creatorsTracked: this.creators.size,
       rugsKnown: this.creators.rugCount,
+      earlyWindows: this.opts.early && { open: this.opts.early.pendingCount, closed: this.opts.early.windowsClosed },
       launches: this.launches,
       graduations: this.graduations,
     };

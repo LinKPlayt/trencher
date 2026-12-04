@@ -1,6 +1,7 @@
 import type { Config } from './config.js';
 import { bestMarket, getPairsBatch } from './data/dexscreener.js';
 import type { JupiterClient } from './data/jupiter.js';
+import type { BundleAnalyzer } from './bundles/analysis.js';
 import type { DiscoveryHub } from './discovery/hub.js';
 import type { WatchEntry } from './discovery/watchlist.js';
 import { withCreatorIntel } from './discovery/launchInfo.js';
@@ -21,6 +22,7 @@ export interface EngineDeps {
   risk: RiskManager;
   strategy: Strategy;
   hub: DiscoveryHub;
+  bundles?: BundleAnalyzer;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -123,14 +125,18 @@ export class Engine {
 
     const passed: ScreenResult[] = [];
     for (const { entry, pre, launch } of survivors.slice(0, this.d.cfg.discovery.maxScreensPerTick)) {
-      const r = await screenToken(entry.mint, this.d.cfg, this.d.jup, { prefetched: pre, launch, creators: this.d.hub.creators });
+      const r = await screenToken(entry.mint, this.d.cfg, this.d.jup, {
+        prefetched: pre, launch, creators: this.d.hub.creators,
+        bundles: this.d.bundles, early: entry.early, devWallets: entry.devWallets,
+      });
       if (!entry.creator && r.snapshot.launch?.creator) entry.creator = r.snapshot.launch.creator;
       watchlist.recordCheck(entry.mint, failures(r.verdict));
       if (r.verdict.safe) {
         log.info(`PASS ${r.snapshot.symbol}`, { mint: entry.mint, score: r.verdict.score, graduated: !!entry.graduatedAt, sources: entry.sources });
         passed.push(r);
       } else {
-        log.debug(`reject ${r.snapshot.symbol} @${r.stoppedAt}: ${entry.lastReason}`, { mint: entry.mint, state: entry.state });
+        const level = r.stoppedAt === 'bundle' ? 'info' : 'debug';
+        log[level](`reject ${r.snapshot.symbol} @${r.stoppedAt}: ${entry.lastReason}`, { mint: entry.mint, state: entry.state });
       }
     }
     return passed;

@@ -20,7 +20,8 @@ export async function bootstrap() {
   const portfolio = new Portfolio(`data/${config.mode}-portfolio.json`, config.wallet.paperStartingSol);
   const risk = new RiskManager(config.risk);
   const strategy = new MomentumStrategy();
-  const hub = createDiscovery(config);
-  const engine = new Engine({ cfg: config, jup, executor, portfolio, risk, strategy, hub });
-  return { config, connection, wallet, jup, executor, portfolio, risk, strategy, hub, engine };
+  const discovery = createDiscovery(config);
+  const { hub, bundles } = discovery;
+  const engine = new Engine({ cfg: config, jup, executor, portfolio, risk, strategy, hub, bundles });
+  return { config, connection, wallet, jup, executor, portfolio, risk, strategy, hub, discovery, engine };
 }

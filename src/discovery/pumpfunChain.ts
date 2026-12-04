@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import bs58 from 'bs58';
 import { LAMPORTS_PER_SOL } from '../constants.js';
 import { ReconnectingWs } from './ws.js';
-import type { DiscoverySource, LaunchEvent, SourceStats } from './types.js';
+import type { CurveTrade, DiscoverySource, LaunchEvent, SourceStats } from './types.js';
 
 export const PUMP_FUN_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 
@@ -26,7 +26,7 @@ class Reader {
  * Only the leading, stable fields of each event are read; trailing fields pump.fun adds later are ignored.
  * Pure, for testing.
  */
-export function decodePumpFunLogs(logs: string[], signature: string, now = Date.now()): LaunchEvent[] {
+export function decodePumpFunLogs(logs: string[], signature: string, now = Date.now(), slot?: number): LaunchEvent[] {
   const out: LaunchEvent[] = [];
   let devBuyLamports: bigint | undefined;
 
@@ -42,17 +42,19 @@ export function decodePumpFunLogs(logs: string[], signature: string, now = Date.
         const mint = r.pk(); r.pk(); // bonding curve
         const user = r.pk(), creator = r.pk();
         const ts = r.i64();
-        r.u64(); r.u64(); r.u64(); r.u64(); // reserves + supply
+        r.u64(); r.u64(); r.u64(); // virtual + real reserves
+        const supply = r.u64();
         const tokenProgram = b.length >= r.o + 32 ? r.pk() : undefined;
         out.push({
           mint, kind: 'launch', source: 'chain', platform: 'pump.fun', detectedAt: now, eventAt: ts * 1000,
-          signature, name, symbol, creator: creator || user, tokenProgram,
+          signature, name, symbol, creator: creator || user, tokenProgram, slot,
+          devWallets: [...new Set([user, creator].filter(Boolean))], supplyRaw: supply.toString(),
         });
       } else if (d.equals(D_MIGRATED)) {
         const r = new Reader(b);
         r.pk(); const mint = r.pk(); r.u64(); r.u64(); r.u64(); r.pk(); // user, mint, amounts, fee, curve
         const ts = r.i64(); const pool = r.pk();
-        out.push({ mint, kind: 'graduation', source: 'chain', platform: 'pump.fun', detectedAt: now, eventAt: ts * 1000, signature, pool });
+        out.push({ mint, kind: 'graduation', source: 'chain', platform: 'pump.fun', detectedAt: now, eventAt: ts * 1000, signature, pool, slot });
       } else if (d.equals(D_COMPLETE)) {
         const r = new Reader(b);
         r.pk(); const mint = r.pk(); r.pk(); const ts = r.i64();
@@ -82,7 +84,46 @@ export function decodePumpFunLogs(logs: string[], signature: string, now = Date.
   });
 }
 
+/** First 10 base64 chars of the TradeEvent discriminator: lets us skip non-trade messages without decoding. */
+export const TRADE_EVENT_B64 = D_TRADE.toString('base64').slice(0, 10);
+
+/**
+ * Decodes every TradeEvent in a transaction's logs.
+ * Layout (stable prefix): mint(32) sol_amount(u64) token_amount(u64) is_buy(bool) user(32) ...
+ * Pure, for testing.
+ */
+export function decodePumpFunTrades(logs: string[], signature: string, slot: number, wants?: (mint: string) => boolean): CurveTrade[] {
+  const out: CurveTrade[] = [];
+  for (const line of logs) {
+    if (!line.startsWith('Program data: ') || !line.startsWith(TRADE_EVENT_B64, 14)) continue;
+    const b = Buffer.from(line.slice(14), 'base64');
+    if (b.length < 89 || !b.subarray(0, 8).equals(D_TRADE)) continue;
+    const mint = bs58.encode(b.subarray(8, 40));
+    if (wants && !wants(mint)) continue;
+    out.push({
+      mint,
+      solLamports: b.readBigUInt64LE(40),
+      tokenAmountRaw: b.readBigUInt64LE(48),
+      isBuy: b[56] === 1,
+      wallet: bs58.encode(b.subarray(57, 89)),
+      slot,
+      signature,
+    });
+  }
+  return out;
+}
+
 const INTERESTING = ['Instruction: Create', 'Instruction: Migrate'];
+
+export interface TradeSink {
+  /** Only trades for mints this returns true for are decoded (keeps CPU low: ~40 trades/s on pump.fun). */
+  wants(mint: string): boolean;
+  /** Any mint currently wanted? If false, trade messages are skipped without parsing. */
+  active(): boolean;
+  onTrades(trades: CurveTrade[]): void;
+  /** Every notification's slot - lets the sink close early-trade windows. */
+  onSlot(slot: number): void;
+}
 
 /**
  * Trustless source: subscribes to pump.fun program logs over Solana RPC WebSocket and decodes
@@ -95,8 +136,15 @@ export class PumpFunChainSource implements DiscoverySource {
   private ws: ReconnectingWs | null = null;
   private events = 0;
   private lastEventAt?: number;
+  private tradeSink?: TradeSink;
 
   constructor(private wsUrl: string) {}
+
+  /** Receive decoded bonding-curve trades (used by early-trade / bundle tracking). */
+  setTradeSink(sink: TradeSink) { this.tradeSink = sink; }
+
+  /** Increments on every reconnect: lets consumers tell whether a time window may have gaps. */
+  get connectionEpoch() { return this.ws?.reconnects ?? 0; }
 
   start(emit: (e: LaunchEvent) => void) {
     this.ws = new ReconnectingWs({
@@ -108,17 +156,31 @@ export class PumpFunChainSource implements DiscoverySource {
         params: [{ mentions: [PUMP_FUN_PROGRAM] }, { commitment: 'confirmed' }],
       }),
       onMessage: (raw) => {
-        // Cheap substring pre-check: the vast majority of messages are trades.
-        // (Matches Create/CreateV2 and Migrate/MigrateV2; the base64 event payload is decoded below.)
-        if (!INTERESTING.some((s) => raw.includes(s))) return;
-        const v = (JSON.parse(raw) as { params?: { result?: { value?: { signature: string; err: unknown; logs: string[] } } } })
-          .params?.result?.value;
+        // Cheap substring pre-checks before JSON parsing (~700 messages/s on public RPC).
+        // Create/CreateV2 and Migrate/MigrateV2 are matched by instruction name; trades by the
+        // base64 prefix of the TradeEvent payload, only while some young mint is being tracked.
+        const lifecycle = INTERESTING.some((s) => raw.includes(s));
+        const sink = this.tradeSink;
+        const trade = !!sink?.active() && raw.includes(TRADE_EVENT_B64);
+        if (!lifecycle && !trade) return;
+        const r = (JSON.parse(raw) as { params?: { result?: { context?: { slot: number }; value?: { signature: string; err: unknown; logs: string[] } } } })
+          .params?.result;
+        const v = r?.value;
         if (!v || v.err) return;
-        for (const e of decodePumpFunLogs(v.logs, v.signature)) {
-          this.events++;
-          this.lastEventAt = e.detectedAt;
-          emit(e);
+        const slot = r?.context?.slot ?? 0;
+        if (lifecycle) {
+          for (const e of decodePumpFunLogs(v.logs, v.signature, Date.now(), slot)) {
+            this.events++;
+            this.lastEventAt = e.detectedAt;
+            emit(e);
+          }
         }
+        // Re-check after emitting: a launch in this message makes its own dev buy wanted.
+        if (sink && sink.active() && raw.includes(TRADE_EVENT_B64)) {
+          const trades = decodePumpFunTrades(v.logs, v.signature, slot, (m) => sink.wants(m));
+          if (trades.length) sink.onTrades(trades);
+        }
+        if (sink && slot) sink.onSlot(slot);
       },
     });
     this.ws.start();

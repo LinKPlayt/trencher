@@ -24,7 +24,8 @@ Goal: a complete, safe loop end to end, with no funds at risk.
 - [ ] More launchpads / AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium/Meteora pool creation
 - [x] SQLite persistence: watchlist, creator launch history, known rugs survive restarts
 - [x] Creator reputation: RugCheck `creatorTokens` history + **live rug feed** (rug_feed and creator_rugs filters, emergency exit on a held token)
-- [ ] Bundle and sniper detection (first-block buyers), wallet funding clusters
+- [x] **Bundle / sniper detection** ([BUNDLES.md](BUNDLES.md)): creation-block and multi-wallet buys from the live chain stream, generic-bot exclusion, one-hop funding clusters, current insider holdings
+- [ ] Multi-hop funding graph; mark funders seen behind rugs as known-bad
 - Confirm mint/freeze authorities directly on-chain via RPC; a second independent security API
 - Full `simulateTransaction` honeypot test (buy + sell)
 - Watch open positions: exit on LP pull, a whale dumping, or an authority being re-enabled

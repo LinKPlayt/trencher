@@ -46,6 +46,18 @@ See [DISCOVERY.md](DISCOVERY.md) for how launch data is collected.
 | `organic_activity` | soft | At least 50 tx/h and at least 15% of them sells. Many buys with no sells is the classic honeypot pattern. | |
 | `socials` | soft | Has a website or social links. | |
 
+## Stage 2b: Bundles, snipers and funding clusters (own analysis: chain + RPC)
+
+| id | type | check | default |
+|---|---|---|---|
+| `funding_data` | hard (transient) | Enough wallet-funding lookups succeeded to judge. | ≥ 50% |
+| `insider_holdings` | hard | Dev + creation-block bundle + sniper wallets still hold too much. | ≤ 15% |
+| `funding_cluster` | hard | Fresh or early wallets sharing one funder hold too much, or dev-funded wallets do. | ≤ 10% / ≤ 5% |
+| `bundle_launch` | soft | Large creation-block bundle, or multi-wallet buy transactions at launch. | ≤ 10% |
+| `fresh_holders` | soft | Most top-10 holders are brand-new wallets. | ≤ 50% |
+
+See [BUNDLES.md](BUNDLES.md).
+
 ## Stage 3: Tradability (Jupiter round-trip simulation)
 
 Gets a Jupiter quote for **SOL → token** at our position size, then a quote for **token → SOL** for the amount we'd receive.
@@ -61,7 +73,6 @@ Gets a Jupiter quote for **SOL → token** at our position size, then a quote fo
 ## Planned additions (Phase 2)
 
 - Dev wallet history beyond our own observation window: earlier launches and how many rugged (RugCheck `creatorTokens`, on-chain history).
-- Bundle and sniper detection from first-block buyers. Wallet funding graph (same funder → sybil).
 - On-chain verification of authorities via RPC, so a stale RugCheck cache can't fool us.
 - A second independent risk source (e.g. GoPlus / SolSniffer / Birdeye security) with cross-checking.
 - Liquidity-removal watcher for open positions (exit immediately if LP drops).

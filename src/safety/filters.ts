@@ -167,6 +167,56 @@ export const devBuy: Filter = (t, c) => {
   return soft('dev_buy', sol <= c.maxDevBuySol, `dev bought ${sol.toFixed(2)} SOL at launch (max ${c.maxDevBuySol})`);
 };
 
+// ---------- Bundles / snipers / funding clusters ----------
+
+export const bundleLaunch: Filter = (t, c) => {
+  const e = t.bundle?.early;
+  if (!e) return soft('bundle_launch', true, 'n/a (launch not observed on chain)');
+  const flags: string[] = [];
+  if (e.bundlePct > c.maxBundlePct) flags.push(`${e.bundleWallets.length} wallets bought ${pct(e.bundlePct)} in the creation block`);
+  if (e.multiWalletTxs > 0) flags.push(`${e.multiWalletTxs} multi-wallet buy tx`);
+  const note = e.complete ? '' : ' (stream gap: may be incomplete)';
+  return soft('bundle_launch', flags.length === 0, (flags.join('; ') || `creation-block bundle ${pct(e.bundlePct)}, snipers ${pct(e.sniperPct)}`) + note);
+};
+
+export const insiderHoldings: Filter = (t, c) => {
+  const b = t.bundle;
+  if (!b) return hard('insider_holdings', true, 'n/a (bundle analysis off)');
+  return hard('insider_holdings', b.insiderHoldingPct <= c.maxInsiderHoldingPct,
+    `dev + bundle + sniper wallets still hold ${pct(b.insiderHoldingPct)} (max ${c.maxInsiderHoldingPct}%)`);
+};
+
+export const fundingClusters: Filter = (t, c) => {
+  const b = t.bundle;
+  if (!b) return hard('funding_cluster', true, 'n/a (bundle analysis off)');
+  const top = b.clusters[0];
+  if (b.devLinkedPct > c.maxDevLinkedPct) return hard('funding_cluster', false, `dev-funded wallets hold ${pct(b.devLinkedPct)} (max ${c.maxDevLinkedPct}%)`);
+  if (top && b.maxClusterPct > c.maxClusterPct) {
+    return hard('funding_cluster', false, `${top.wallets.length} fresh wallets funded by ${top.funder.slice(0, 6)}… hold ${pct(top.holdingPct)} (max ${c.maxClusterPct}%)`);
+  }
+  return hard('funding_cluster', true, `${b.clusters.length} clusters, largest ${pct(b.maxClusterPct)}; ${b.walletsAnalyzed} wallets checked`);
+};
+
+/**
+ * Fail closed when most funding lookups failed (RPC rate limits): absence of evidence isn't safety.
+ * Separate from funding_cluster because this one is transient - the token is retried later.
+ */
+export const fundingData: Filter = (t) => {
+  const b = t.bundle;
+  if (!b) return hard('funding_data', true, 'n/a (bundle analysis off)');
+  const ok = b.walletsRequested === 0 || b.walletsAnalyzed / b.walletsRequested >= 0.5;
+  return hard('funding_data', ok, `${b.walletsAnalyzed}/${b.walletsRequested} wallet lookups succeeded${ok ? '' : ' - retry later'}`);
+};
+
+export const freshHolders: Filter = (t) => {
+  const b = t.bundle;
+  if (!b) return soft('fresh_holders', true, 'n/a');
+  return soft('fresh_holders', b.freshTop10Ratio <= 0.5, `${Math.round(b.freshTop10Ratio * 100)}% of top-10 holders are fresh wallets`);
+};
+
+/** Filters needing bundle analysis (RugCheck holders + RPC funding lookups). */
+export const BUNDLE_FILTERS: Filter[] = [fundingData, insiderHoldings, fundingClusters, bundleLaunch, freshHolders];
+
 // ---------- Tradability (honeypot simulation) ----------
 
 export const sellable: Filter = (t) =>
@@ -204,4 +254,4 @@ export const LAUNCH_FILTERS: Filter[] = [notInRugFeed, creatorRugHistory, serial
 /** Filters needing the Jupiter round-trip simulation. */
 export const TRADE_FILTERS: Filter[] = [sellable, roundTripLoss, priceImpact];
 
-export const ALL_FILTERS: Filter[] = [...MARKET_FILTERS, ...LAUNCH_FILTERS, ...RISK_FILTERS, ...TRADE_FILTERS];
+export const ALL_FILTERS: Filter[] = [...MARKET_FILTERS, ...LAUNCH_FILTERS, ...RISK_FILTERS, ...BUNDLE_FILTERS, ...TRADE_FILTERS];

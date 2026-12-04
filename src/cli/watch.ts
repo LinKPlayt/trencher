@@ -9,7 +9,8 @@ import { setLogLevel } from '../logger.js';
 
 setLogLevel('warn');
 const showLaunches = process.argv.includes('--launches');
-const hub = createDiscovery(config);
+const showBundles = process.argv.includes('--bundles');
+const { hub, snipers, early } = createDiscovery(config);
 
 // event key -> { source, t } of first sighting; used to measure how far behind the other sources are.
 const first = new Map<string, { source: string; t: number }>();
@@ -44,6 +45,21 @@ hub.onRug((r, isNew) => {
   console.log(`${time()} RUG       ${r.mint}  ${r.timeToRugMinutes ?? '?'}m after launch, $${pulled} pulled${r.manyRugged ? ', REPEAT RUGGER' : ''}${tracked}`);
 });
 
+if (showBundles && early) {
+  early.onWindow((mint, act) => {
+    let bundle = 0, snipe = 0, bots = 0;
+    const wallets: string[] = [];
+    for (const b of act.buyers) {
+      if (b.isDev) continue;
+      if (!b.sharedTx && snipers.isGenericBot(b.wallet)) { bots++; continue; }
+      if (b.firstSlotOffset === 0) { bundle += b.netPct; wallets.push(b.wallet.slice(0, 4)); } else snipe += b.netPct;
+    }
+    if (bundle < 5 && act.multiWalletTxs === 0) return;
+    const sym = (hub.watchlist.get(mint)?.symbol ?? '?').slice(0, 12).padEnd(12);
+    console.log(`${time()} BUNDLE    ${sym} ${mint}  creation block ${bundle.toFixed(1)}% by ${wallets.length} wallets, snipers ${snipe.toFixed(1)}%, multi-wallet txs ${act.multiWalletTxs}, bots excluded ${bots}${act.complete ? '' : ' [partial]'}`);
+  });
+}
+
 hub.start();
 console.log(`watching: ${config.discovery.sources.join(', ')}  (Ctrl+C to stop)\n`);
 
@@ -52,8 +68,9 @@ setInterval(() => {
   const s = hub.stats();
   const src = Object.entries(s.sources).map(([k, v]) => `${k}:${v.connected ? 'up' : 'DOWN'}/${v.events}ev/${v.firstSightings}first`).join('  ');
   const lags = Object.entries(lag).map(([k, v]) => `${k} median ${median(v)}ms (n=${v.length})`).join('; ');
+  const ew = s.earlyWindows ? `  early windows ${s.earlyWindows.closed} (open ${s.earlyWindows.open}), generic-bot candidates ${snipers.size}` : '';
   const rug = s.rugFeed ? `rugfeed:${s.rugFeed.connected ? 'up' : 'DOWN'}/${s.rugFeed.events}ev` : 'rugfeed:off';
-  console.log(`\n--- ${time()} launches ${s.launches}, graduations ${s.graduations}, creators ${s.creatorsTracked}, rugs known ${s.rugsKnown} | ${src}  ${rug}${lags ? `\n    latency: ${lags}` : ''}\n`);
+  console.log(`\n--- ${time()} launches ${s.launches}, graduations ${s.graduations}, creators ${s.creatorsTracked}, rugs known ${s.rugsKnown} | ${src}  ${rug}${ew}${lags ? `\n    latency: ${lags}` : ''}\n`);
 }, 30_000).unref();
 
 process.on('SIGINT', () => { hub.stop(); process.exit(0); });

@@ -2,18 +2,19 @@ import type { Config } from '../config.js';
 import { bestMarket, getPairs } from '../data/dexscreener.js';
 import { getReport, normaliseReport } from '../data/rugcheck.js';
 import type { JupiterClient } from '../data/jupiter.js';
+import type { BundleAnalyzer } from '../bundles/analysis.js';
 import type { CreatorRegistry } from '../discovery/creators.js';
 import { withCreatorIntel } from '../discovery/launchInfo.js';
 import { log } from '../logger.js';
-import type { LaunchInfo, MarketData, SafetyVerdict, TokenSnapshot } from '../types.js';
+import type { EarlyActivity, LaunchInfo, MarketData, SafetyVerdict, TokenSnapshot } from '../types.js';
 import { evaluate } from './index.js';
-import { LAUNCH_FILTERS, MARKET_FILTERS, RISK_FILTERS, TRADE_FILTERS } from './filters.js';
+import { BUNDLE_FILTERS, LAUNCH_FILTERS, MARKET_FILTERS, RISK_FILTERS, TRADE_FILTERS, realHolders } from './filters.js';
 
 export interface ScreenResult {
   snapshot: TokenSnapshot;
   verdict: SafetyVerdict;
   /** Which stage rejected it, if any. */
-  stoppedAt?: 'market' | 'risk' | 'trade' | 'error';
+  stoppedAt?: 'market' | 'risk' | 'bundle' | 'trade' | 'error';
 }
 
 export interface ScreenContext {
@@ -22,11 +23,17 @@ export interface ScreenContext {
   launch?: LaunchInfo;
   /** Creator reputation store: enriched from the RugCheck report, then used by launch filters. */
   creators?: CreatorRegistry;
+  /** Bundle / funding-cluster analysis (RPC lookups); skipped if absent. */
+  bundles?: BundleAnalyzer;
+  /** First-blocks trading record, if the launch was observed on chain. */
+  early?: EarlyActivity;
+  devWallets?: string[];
 }
 
 const STAGE1 = [...MARKET_FILTERS, ...LAUNCH_FILTERS];
 const STAGE2 = [...STAGE1, ...RISK_FILTERS];
-const STAGE3 = [...STAGE2, ...TRADE_FILTERS];
+const STAGE2B = [...STAGE2, ...BUNDLE_FILTERS];
+const STAGE3 = [...STAGE2B, ...TRADE_FILTERS];
 
 /**
  * The RugCheck report knows the creator and (for active creators) their other tokens.
@@ -53,6 +60,7 @@ export function preScreen(snapshot: TokenSnapshot, cfg: Config): SafetyVerdict {
  * Staged pipeline: cheap checks first, expensive ones only for survivors.
  *   1. Market (DexScreener) + launch context -> liquidity, age, serial creator, ...
  *   2. RugCheck report                       -> authorities, LP, holders, insiders, extensions
+ *   2b. Bundle analysis (RPC)                -> early bundle/snipers, insider holdings, funding clusters
  *   3. Jupiter round-trip                    -> honeypot / hidden tax / price impact
  */
 export async function screenToken(mint: string, cfg: Config, jup: JupiterClient, ctx: ScreenContext = {}): Promise<ScreenResult> {
@@ -69,6 +77,13 @@ export async function screenToken(mint: string, cfg: Config, jup: JupiterClient,
     snapshot.launch = learnFromReport(mint, snapshot, report, ctx);
     v = evaluate(snapshot, cfg.safety, STAGE2);
     if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'risk' };
+
+    if (ctx.bundles) {
+      const dev = [...new Set([...(ctx.devWallets ?? []), ...(snapshot.launch?.creator ? [snapshot.launch.creator] : [])])];
+      snapshot.bundle = await ctx.bundles.analyze(realHolders(snapshot), ctx.early, dev);
+      v = evaluate(snapshot, cfg.safety, STAGE2B);
+      if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'bundle' };
+    }
 
     snapshot.tradability = await jup.roundTrip(mint, cfg.risk.positionSizeSol, cfg.risk.slippageBps);
     v = evaluate(snapshot, cfg.safety, STAGE3);

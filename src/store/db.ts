@@ -9,7 +9,7 @@ import type { DatabaseSync as DatabaseSyncT } from 'node:sqlite';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 type DatabaseSync = DatabaseSyncT;
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const MIGRATIONS: Record<number, string> = {
   1: `
@@ -45,6 +45,29 @@ const MIGRATIONS: Record<number, string> = {
       source               TEXT NOT NULL
     );
     CREATE INDEX rugs_creator ON rugs(creator);
+  `,
+  2: `
+    -- Who funded each wallet (first SOL inflow), cached: a wallet's funder never changes.
+    CREATE TABLE wallets (
+      address         TEXT PRIMARY KEY,
+      funder          TEXT,
+      funded_at       INTEGER,
+      funded_lamports INTEGER,
+      tx_count        INTEGER NOT NULL,
+      first_seen_at   INTEGER,
+      checked_at      INTEGER NOT NULL
+    );
+    CREATE INDEX wallets_funder ON wallets(funder);
+
+    -- Early (first-blocks) buyers per launch: used to spot generic sniper bots across creators.
+    CREATE TABLE early_buys (
+      wallet  TEXT NOT NULL,
+      mint    TEXT NOT NULL,
+      creator TEXT,
+      at      INTEGER NOT NULL,
+      PRIMARY KEY (wallet, mint)
+    );
+    CREATE INDEX early_buys_at ON early_buys(at);
   `,
 };
 
