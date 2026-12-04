@@ -26,6 +26,10 @@ enabled = true
 #   ANTHROPIC_API_KEY  only for STRATEGY=ai
 #   WALLET_SECRET_KEY  only for TRADING_MODE=live (base58 or JSON array)
 #   LIVE_TRADING_ACK   only for TRADING_MODE=live
+#   SEND_RPC_URL       optional: separate (staked / Jito) RPC for sending transactions
+#   JUPITER_API_KEY    optional: Jupiter API key (higher rate limits)
+#   ALERT_WEBHOOK_URL  optional: Discord or Slack incoming webhook for trade/kill alerts
+#   TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID  optional: Telegram alerts
 [vars]
 TRADING_MODE = "paper"
 STRATEGY = "momentum"

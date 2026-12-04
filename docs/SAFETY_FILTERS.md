@@ -68,12 +68,34 @@ Gets a Jupiter quote for **SOL → token** at our position size, then a quote fo
 | `roundtrip_loss` | hard | Total loss across the round trip: fees, impact and hidden tax. | ≤ 10% |
 | `price_impact` | hard | Worst-side price impact at our size. | ≤ 5% |
 
-**Limits:** these are quotes, not simulated transactions. They don't run transfer hooks or freeze checks, which Stage 2 covers. Phase 2 adds `simulateTransaction` of a real swap for full honeypot detection.
+**Limits:** these are quotes, not simulated transactions. They don't run transfer hooks or freeze checks; Stage 2 and the on-chain check below cover those.
 
-## Planned additions (Phase 2)
+## Stage 4: On-chain pre-buy check (immediately before the swap)
 
-- Dev wallet history beyond our own observation window: earlier launches and how many rugged (RugCheck `creatorTokens`, on-chain history).
-- On-chain verification of authorities via RPC, so a stale RugCheck cache can't fool us.
-- A second independent risk source (e.g. GoPlus / SolSniffer / Birdeye security) with cross-checking.
-- Liquidity-removal watcher for open positions (exit immediately if LP drops).
-- Full transaction simulation of buy *and* sell.
+Right before a buy, the mint account is read directly from the chain (`getAccountInfo`, jsonParsed). This catches anything that changed after RugCheck indexed the token. The buy is refused if any of these is true:
+- a mint or freeze authority is still set
+- a permanent delegate is set
+- an active transfer hook is set
+- the token is non-transferable or pausable
+- new accounts start frozen by default
+- there is a transfer fee
+
+If the RPC call fails, the buy is also refused (fail closed). Setting: `ONCHAIN_PREBUY_CHECK=true`.
+
+## After entry
+
+Held positions are watched every tick:
+- **Liquidity drop:** the bot exits when pool liquidity falls `LIQUIDITY_DROP_EXIT_PCT` below its level at entry.
+- **Rug feed:** the bot exits immediately when RugCheck's rug feed flags a held token.
+
+See [STRATEGY.md](STRATEGY.md#exits).
+
+## Measuring the filters
+
+Every screened token is followed for 4 hours, whether it was traded or not. The report shows, for each hard filter, how many of the tokens it rejected later rugged and how many went 2x anyway. Use this to tune thresholds with data instead of guesswork. See [STRATEGY.md](STRATEGY.md#measurement-the-journal).
+
+## Possible additions
+
+- A second, independent risk source (e.g. GoPlus, SolSniffer or Birdeye security), cross-checked against RugCheck.
+- Full transaction simulation of a buy *and* a sell (`simulateTransaction`).
+- A multi-hop funding graph.

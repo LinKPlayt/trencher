@@ -1,0 +1,109 @@
+# Strategy, exits and measurement
+
+The safety filters keep the bot out of most rugs. They don't make it profitable by themselves. Profit depends on three things this document covers:
+
+1. **Which** filter survivors get bought (the strategy).
+2. **How much** and **how often** (sizing and entry limits).
+3. **How positions are exited.** For meme coins, exits usually matter more than entries.
+
+It also covers how the bot **measures** whether all of this works. Nothing here is guaranteed to make money. The journal and the go-live checklist exist so you find out in paper mode, not with real SOL.
+
+## Entry pipeline
+
+```
+watchlist due ─► pre-screen (batched market data) ─► full screen (RugCheck, bundles, Jupiter round-trip)
+   ─► strategy.decide()  ─► risk.canOpen() / positionSize()  ─► on-chain pre-buy check  ─► executor.buy()
+```
+
+- **Strategy** (`STRATEGY`) only sees tokens that passed every hard filter. It returns `buy` or `skip` with a conviction from 0 to 1 and a rationale. Every decision is journaled.
+  - `momentum` (`momentum-v0`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend, buy/sell balance, volume relative to liquidity, and socials. It buys at a conviction above 0.5.
+  - `ai`: Claude (`AI_MODEL`, structured output) reviews up to 8 candidates per call. It sees the same features the journal records, plus the bot's last 10 trade results.
+    - A buy needs `AI_MIN_CONVICTION`.
+    - Token names are treated as untrusted data.
+    - Mints the model invents are ignored.
+    - On any API error, refusal, or once `AI_MAX_CALLS_PER_HOUR` is used up, it falls back to `momentum` for that batch. The fallback is recorded in the decision's data.
+- **Risk gate** refuses new entries in these cases:
+  - the kill switch is engaged, or entries are paused
+  - `MAX_OPEN_POSITIONS` is reached
+  - `MAX_DAILY_LOSS_SOL` is hit
+  - `MAX_ENTRIES_PER_DAY` is reached
+  - a losing-streak cooldown is running (`LOSS_STREAK_LIMIT` losses in a row → `LOSS_STREAK_COOLDOWN_MINUTES`)
+  - `MAX_EXPOSURE_SOL` or the balance leaves no room for a minimum-size entry
+- **Sizing:** `POSITION_SIZE_SOL × (0.5 + conviction)` when `SIZE_BY_CONVICTION=true`. That gives 0.5x to 1.5x, capped by remaining exposure and by cash minus a 0.01 SOL reserve. In live mode, `LIVE_MAX_TRADE_SOL` and the compiled-in `HARD_LIMITS` cap it further.
+- **On-chain pre-buy check** (`ONCHAIN_PREBUY_CHECK`): reads the mint account over RPC immediately before the swap.
+  - It refuses the buy on any of these: a live mint or freeze authority, a permanent delegate, an active transfer hook, a non-transferable or pausable token, new accounts frozen by default, or a transfer fee.
+  - This catches anything that changed since RugCheck indexed the token.
+  - If the RPC call fails, the buy is refused, but the token stays on the watchlist.
+- After a full exit, a token can't be re-bought for 6 hours. A rugged token is never re-bought.
+
+## Exits
+
+Every tick, each open position is valued with a live sell quote for its full size, so price impact is included. Pool liquidity comes from one batched DexScreener call. The first rule that fires wins:
+
+| # | Rule | Setting | Sells |
+|---|------|---------|-------|
+| 1 | Kill switch | dashboard / `npm run ctl -- kill` / `data/KILL` | all |
+| 2 | Stop loss, or **break-even stop** after the first take-profit | `STOP_LOSS_PCT`, `BREAKEVEN_AFTER_TP` | all |
+| 3 | Trailing stop: once up `TRAILING_ACTIVATE_PCT`, a `TRAILING_STOP_PCT` drop from the peak | | all |
+| 4 | **Liquidity drop**: pool liquidity down `LIQUIDITY_DROP_EXIT_PCT` from entry. This is an LP pull in progress, even if the price still looks fine | | all |
+| 5 | Take-profit ladder, e.g. `50:0.5,150:0.5` | `TAKE_PROFIT_LEVELS` | that fraction |
+| 6 | Max hold | `MAX_HOLD_MINUTES` | all |
+| 7 | Stale: no momentum after `STALE_AFTER_MINUTES` (moved less than `STALE_MAX_MOVE_PCT`) | | all |
+
+Exits that don't wait for a tick:
+
+- **Rug feed alert:** a held token appears in RugCheck's live rug feed. The bot sells immediately.
+- **Write-off:** no sell route for 20 ticks *and* no pool left. The position is booked as a total loss, so it stops blocking capacity.
+- **Dust:** a partial sell that would leave less than 0.003 SOL sells everything instead.
+
+The ladder plus the break-even stop is the core idea. Once the first take-profit has filled, a position can no longer turn into a loss, and the rest rides with a trailing stop.
+
+## Measurement: the journal
+
+Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object storage on Cloudflare).
+
+| Table | What |
+|-------|------|
+| `screenings` | Every full screening: verdict, hard and soft failures, and a compact feature vector |
+| `decisions` | Every strategy decision with conviction and rationale |
+| `positions` / `fills` | Every position (paper and live kept separately) and every buy and sell |
+| `outcomes` | **Shadow tracking:** every screened token, traded or not, is followed for 4 hours |
+
+Shadow tracking samples each token's price and liquidity at +15 minutes, +1 hour and +4 hours. It records the best and worst multiple seen, and marks the token **rugged** if any of these happen:
+- the pool disappears
+- liquidity falls 90%
+- price falls 90%
+- the rug feed flags it
+
+This answers questions that closed trades alone can't:
+
+- **Do the filters work?** Compare the rug rate of tokens that passed with the rug rate of tokens that were rejected.
+- **What does each filter cost?** For each hard filter: of the tokens it rejected, how many later rugged (good) and how many went 2x anyway (missed profit). A filter with a low rug rate and a high miss rate is too strict.
+- **Is the strategy picking well?** Compare the shadow returns of passed tokens with the bot's own trades.
+
+Read it with `npm run report` (`--days=7`, `--json`), or on the dashboard.
+
+## Go-live checklist
+
+The report ends with an advisory checklist. Nothing enforces it, but don't fund a live wallet until every row passes:
+
+| Check | Requirement |
+|-------|-------------|
+| sample size | ≥ 40 closed trades |
+| time span | ≥ 7 days between the first and last trade (more than one market mood) |
+| net profit | total PnL > 0, after fees and the paper slippage haircut |
+| profit factor | gross wins ÷ gross losses ≥ 1.3 |
+| not one lucky trade | PnL is still > 0 with the single best trade removed |
+| drawdown | the worst peak-to-trough fall is no larger than total profit |
+| passed tokens rarely rug | ≤ 10% of passed tokens rugged, over ≥ 30 settled |
+| filters beat baseline | passed tokens rug less often than rejected ones |
+
+Paper fills use real Jupiter quotes, minus `PAPER_EXTRA_SLIPPAGE_PCT` (1.5% by default) on every fill and a 0.0005 SOL fee per transaction. Live fills are usually still somewhat worse, especially in busy minutes. When going live, start at the smallest size and compare live results with paper results for the same period before scaling up.
+
+## Tuning loop
+
+1. Run in paper mode for at least a week.
+2. `npm run report`: look at filter quality first. Loosen filters that reject many tokens that rarely rug but often go 2x. Tighten if passed tokens rug at more than about 10%.
+3. Look at exits by reason. If most losses come from `stale` or `max hold`, entries are weak. If winners get stopped out at break-even and then run, widen the trailing stop or raise the first take-profit.
+4. Change **one thing at a time** and give it several days. Results from a few trades are noise.
+5. To compare `momentum` with `ai`, run them over the same period. Each decision is journaled with its strategy name.

@@ -1,60 +1,57 @@
 # Roadmap
 
-Each phase must work, be tested, and be run in paper mode before the next phase starts. **Real money only moves in Phase 3 and later, and starts small.**
+Each phase must work, be tested, and run in paper mode before the next one starts. **Real money moves only after the go-live checklist ([STRATEGY.md](STRATEGY.md#go-live-checklist)) passes, and it starts small.**
 
-## Phase 1: Baseline ✅ (this commit)
-Goal: a complete, safe loop end to end, with no funds at risk.
-
+## Phase 1: Baseline ✅
 - [x] TypeScript project, config validated with zod, structured logging
-- [x] Data clients: DexScreener (discovery + market), RugCheck (risk report), Jupiter (quotes)
-- [x] 20 safety filters across 3 staged checks, failing closed ([SAFETY_FILTERS.md](SAFETY_FILTERS.md))
-- [x] Deterministic risk manager: sizing, max positions, daily loss limit, TP/SL/time exits, kill switch
-- [x] Paper executor priced from live Jupiter quotes; portfolio saved to JSON
-- [x] Baseline `momentum-v0` strategy behind a `Strategy` interface
-- [x] Wallet loading (keypair or watch-only), `wallet:new` generator
-- [x] CLIs: `check <mint>`, `scan`, `start`; offline unit tests
+- [x] Data clients: DexScreener, RugCheck, Jupiter
+- [x] Safety filters in staged checks that fail closed ([SAFETY_FILTERS.md](SAFETY_FILTERS.md))
+- [x] Deterministic risk manager, paper executor priced from live Jupiter quotes
+- [x] `momentum-v0` strategy behind a `Strategy` interface; CLIs `check`, `scan`, `start`
 
-**Exit criteria:** run paper mode for several days, then review rejected and accepted tokens by hand to tune thresholds.
+## Phase 2: Stronger rug defence and data ✅
+- [x] Real-time discovery ([DISCOVERY.md](DISCOVERY.md)): PumpPortal, on-chain pump.fun log decoding and DexScreener, with cross-source dedupe
+- [x] Graduation tracking as the main entry point; watchlist with backoff
+- [x] Launch-context filters: serial creator, graduation speed, dev buy
+- [x] SQLite persistence; creator reputation and the live RugCheck rug feed, with an emergency exit
+- [x] Bundle, sniper and funding-cluster detection ([BUNDLES.md](BUNDLES.md)). Early trades come from the live stream, or are **rebuilt from blocks** over RPC
+- [x] **On-chain mint check right before every buy**: authorities and Token-2022 traps
+- [x] **Journal**: every screening, decision, fill and position in SQL; **shadow outcomes** for every screened token
+- [x] Watch open positions: **exit on an LP pull** (liquidity drop) and on rug-feed alerts
 
-## Phase 2: Stronger rug defence and data
-- [x] **Real-time discovery** ([DISCOVERY.md](DISCOVERY.md)): PumpPortal WS + trustless pump.fun log decoding over RPC WS + DexScreener; cross-source dedupe; auto-reconnect
-- [x] **Graduation tracking** (bonding curve → PumpSwap migration) as the main entry point
-- [x] Watchlist with batched pre-screening, permanent/transient failure classification and backoff
-- [x] Launch-context filters: serial creator (hard), graduation speed, dev buy
-- [ ] More launchpads / AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium/Meteora pool creation
-- [x] SQLite persistence: watchlist, creator launch history, known rugs survive restarts
-- [x] Creator reputation: RugCheck `creatorTokens` history + **live rug feed** (rug_feed and creator_rugs filters, emergency exit on a held token)
-- [x] **Bundle / sniper detection** ([BUNDLES.md](BUNDLES.md)): creation-block and multi-wallet buys from the live chain stream, generic-bot exclusion, one-hop funding clusters, current insider holdings
-- [ ] Multi-hop funding graph; mark funders seen behind rugs as known-bad
-- Confirm mint/freeze authorities directly on-chain via RPC; a second independent security API
-- Full `simulateTransaction` honeypot test (buy + sell)
-- Watch open positions: exit on LP pull, a whale dumping, or an authority being re-enabled
-- Extend the SQLite store to every snapshot, verdict and trade (this becomes the AI's training and eval data)
+## Phase 3: Live execution ✅ (guarded)
+- [x] `LiveExecutor`: Jupiter swap, then local Ed25519 signing (WebCrypto), then send with rebroadcast, then confirmation by status and block height
+- [x] Fills read from on-chain balance changes; unknown outcomes resolved by checking the balance
+- [x] Reconcile cash and holdings with the chain at start and every 20 ticks
+- [x] Compiled-in hard caps that config can't raise; an explicit acknowledgement phrase is required
+- [x] Optional separate send RPC (staked or Jito endpoint)
+- [x] Alerts for trades, rug exits, write-offs, failed emergency sells, and the entry gate closing or reopening (Discord, Slack, Telegram)
 
-## Phase 3: Live execution (small size)
-- `LiveExecutor`: Jupiter swap API → sign → send through a private RPC / Jito bundle → confirm, with retries
-- Dynamic priority fees and slippage; checks for partial fills and failed transactions
-- Reconcile on-chain token balances with the portfolio on startup
-- Hard caps in code (max SOL per trade, per day, total) that config cannot raise
-- Encrypted key storage; the bot wallet is funded from a separate cold wallet, and profits are swept back
-- Alerts (Telegram/Discord) for every trade, error and kill-switch event
+## Phase 4: Strategy, exits, AI ✅
+- [x] `AiStrategy` (Claude, structured output, with a rationale for each decision). It sees only filter survivors; the risk manager still decides; it falls back to momentum on any failure
+- [x] Laddered take-profits, break-even stop, trailing stop, stale (momentum-decay) exit, max hold
+- [x] Conviction-scaled sizing, exposure cap, entries per day, losing-streak cooldown
+- [x] Report: profit factor, results by exit reason, drawdown, PnL without the best trade, per-filter rug precision and missed-winner cost, and the **go-live checklist**
+- [x] Paper fills with an extra slippage haircut, for honest results
 
-## Phase 4: AI decision layer
-- `AiStrategy` implements the same `Strategy` interface. It sees only tokens that passed the filters, plus market context
-- An LLM (Claude) reviews token metadata, socials and narrative and scores conviction, with structured output and a written rationale for each decision
-- The AI proposes and the risk manager decides: the AI can never bypass the filters or the limits
-- Backtest and paper-compare AI against `momentum-v0` on recorded Phase 2 data before it goes live
-- Learned exits: trailing stops, partial take-profits, momentum-decay exits
+## Phase 5: Product ✅
+- [x] **Cloudflare deployment** ([DEPLOY.md](DEPLOY.md)): a Worker (dashboard, authenticated API, cron watchdog) and a Durable Object (engine on an alarm loop, SQLite)
+- [x] Dashboard: positions with manual sell, trades, performance, go-live checklist, shadow outcomes, filter quality, decisions, discovery health, logs, pause/kill/reset controls
+- [x] CLIs: `report`, `ctl`
 
-## Phase 5: Product
-- Dashboard (web or desktop): live positions, PnL, the filter report for each token, controls (pause, kill, change limits)
-- Multiple strategies with capital allocated between them, performance attribution
-- Deployment: a long-running service with health checks and auto-restart
+## Next
+- More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
+- A multi-hop funding graph, marking funders seen behind rugs as known-bad
+- A second, independent security API, as a cross-check on RugCheck
+- Jito bundles with tips for sends, and dynamic priority fees from recent fee levels
+- A backtest harness that replays recorded screenings and shadow outcomes to test exit settings offline
+- Multiple strategies with capital split between them, and A/B comparison on the same candidate flow
+- Sweep profits from the bot wallet to a cold wallet
 
-## Known baseline limitations
+## Known limitations
 - Real-time sources cover pump.fun only. Other launchpads arrive only via DexScreener listings.
-- The paper portfolio is still a JSON file. Moving it into SQLite comes with the trade journal.
-- Rug detection relies on RugCheck's feed. A rug it misses, or reports late, isn't caught by the emergency exit (the stop-loss still applies).
-- The `chain` source on the public RPC drops the connection now and then (it auto-reconnects). Use a private RPC for production.
-- Paper fills assume the quoted price with no extra slippage, plus a flat 0.0005 SOL fee per transaction.
-- RugCheck's public API is rate-limited. Heavy use will need an API key.
+- On Cloudflare the `chain` source is off, so the generic sniper-bot registry learns more slowly (from rebuilt blocks only). This makes the bundle filters slightly more conservative.
+- Rug detection relies partly on RugCheck's feed. A rug it misses or reports late is caught by the liquidity-drop exit or the stop loss instead, at a worse price.
+- Paper fills are the quote minus a flat haircut. Real fills in busy minutes can be worse, so compare live results with paper results before scaling.
+- RugCheck's and DexScreener's public APIs are rate-limited, and the public Solana RPC throttles wallet-history calls. Use a private RPC.
+- Paper data from the old JSON portfolio file (before the SQL journal) is not migrated.
