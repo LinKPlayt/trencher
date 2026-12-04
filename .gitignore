@@ -7,3 +7,6 @@ data/*.json
 *.log
 data/*.db
 data/*.db-*
+dist/
+.wrangler/
+.dev.vars

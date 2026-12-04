@@ -1,0 +1,42 @@
+# Cloudflare deployment: one Worker (dashboard + authenticated API + cron watchdog)
+# and one Durable Object (the trader: engine, SQLite, discovery sockets). See docs/DEPLOY.md.
+name = "trencher"
+main = "src/cloudflare/worker.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Wakes the trader every 5 minutes and re-arms its alarm loop if it ever stopped.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[durable_objects.bindings]]
+name = "TRADER"
+class_name = "TraderAgent"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TraderAgent"]
+
+[observability]
+enabled = true
+
+# Non-secret settings. Secrets (never put them here) are set with `wrangler secret put`:
+#   DASHBOARD_TOKEN    required, 16+ random chars: protects the API and controls
+#   RPC_URL            recommended: a private RPC (the URL usually contains an API key)
+#   ANTHROPIC_API_KEY  only for STRATEGY=ai
+#   WALLET_SECRET_KEY  only for TRADING_MODE=live (base58 or JSON array)
+#   LIVE_TRADING_ACK   only for TRADING_MODE=live
+[vars]
+TRADING_MODE = "paper"
+STRATEGY = "momentum"
+# The raw pump.fun log stream ("chain") is too heavy for a Durable Object; early trades are rebuilt from blocks instead.
+DISCOVERY_SOURCES = "pumpportal,dexscreener"
+EARLY_FROM_BLOCKS = "true"
+WATCHLIST_MAX_ENTRIES = "20000"
+PAPER_STARTING_SOL = "5"
+POSITION_SIZE_SOL = "0.1"
+MAX_OPEN_POSITIONS = "3"
+MAX_EXPOSURE_SOL = "0.3"
+MAX_DAILY_LOSS_SOL = "0.5"
+LOOP_INTERVAL_SECONDS = "15"
+LOG_LEVEL = "info"
