@@ -27,25 +27,54 @@ The whole bot runs on Cloudflare as one Worker and one Durable Object:
 - Node 22+, and `npm install` in this repo. Wrangler is a dev dependency, so use it through `npx`.
 - A **private Solana RPC** URL (Helius, Triton, QuickNode...). The public RPC rate-limits wallet-history lookups, and the bundle and funding filters then reject tokens they can't check.
 
-## 2. Log in
+## 2. Deploy
+
+Pick one of three options.
+
+### Option A: deploy from GitHub (Workers Builds)
+
+Cloudflare builds and deploys on every push. Nothing to install locally.
+
+1. In the Cloudflare dashboard, go to **Workers & Pages** → **Create** → **Workers** (not Pages) → **Import a repository**, and pick this repo.
+2. Use these build settings; they are Cloudflare's defaults, so usually nothing needs changing.
+
+   | Setting | Value |
+   |---------|-------|
+   | Project / Worker name | `trencher` (must match `name` in `wrangler.toml`) |
+   | Production branch | `main` (the branch that holds this code) |
+   | Root directory | `/` (empty) |
+   | Build command | *(empty)* |
+   | Deploy command | `npx wrangler deploy` |
+
+3. **Save and Deploy.** Cloudflare installs the dependencies with `npm ci` (Node 22, from `.node-version`) and runs `wrangler deploy`. That creates the Worker, the Durable Object with its SQLite storage, and the 5-minute cron.
+4. Add the secrets: Worker → **Settings** → **Variables and Secrets** → **Add**, type **Secret**. At minimum add `DASHBOARD_TOKEN`; see [step 3](#3-secrets).
+
+If a build fails, open the Worker → **Deployments** → **View build log**. Common causes:
+
+| Log says | Fix |
+|----------|-----|
+| `Missing entry-point` / no `wrangler.toml` found | The production branch doesn't contain this code (e.g. `main` only has a README), or the root directory is wrong. Point the build at the branch with the code. |
+| `The name in your Wrangler configuration file ... must match the name of your Worker` | Rename the Worker to `trencher`, or change `name` in `wrangler.toml`. |
+| Pages: `Output directory not found`, or `wrangler.toml` not supported | The repo was connected as a **Pages** project. Delete it and create a **Worker** instead; Pages can't host Durable Objects. |
+| `package.json and package-lock.json are out of sync` | Run `npm install` locally and commit `package-lock.json`. |
+
+### Option B: one-click button
+
+Use the **Deploy to Cloudflare** button in the README. It copies the repo to your GitHub account, provisions everything, and asks for `DASHBOARD_TOKEN` and `RPC_URL` (listed in `.dev.vars.example`). After that it behaves like option A.
+
+### Option C: from your terminal
 
 ```bash
-npx wrangler login
-# or, non-interactive (CI):  export CLOUDFLARE_API_TOKEN=...  CLOUDFLARE_ACCOUNT_ID=...
-```
-
-## 3. Deploy
-
-```bash
-npm run cf:check     # dry-run bundle: catches build errors without deploying
+npx wrangler login     # or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+npm run cf:check       # dry run: catches build errors without deploying
 npm run cf:deploy
 ```
 
 Wrangler prints the URL, for example `https://trencher.<your-subdomain>.workers.dev`.
 
-## 4. Secrets
+## 3. Secrets
 
-Secrets never go in `wrangler.toml`. Set them with `wrangler secret put`; each one prompts for the value.
+Secrets never go in `wrangler.toml`. In the Cloudflare dashboard, add them under Worker → **Settings** → **Variables and Secrets**, with type **Secret**. Or set them from a terminal with `wrangler secret put`, which prompts for each value. Secrets survive later deploys.
 
 ```bash
 # Required: protects the API and the controls. Generate a long random value and keep it in your password manager.
@@ -63,15 +92,11 @@ npx wrangler secret put ANTHROPIC_API_KEY     # only with STRATEGY=ai
 npx wrangler secret put JUPITER_API_KEY
 ```
 
-Until `DASHBOARD_TOKEN` is set, the API refuses every request; it fails closed.
+Until `DASHBOARD_TOKEN` is set, the API refuses every request (it fails closed), and the dashboard shows the setup steps. Placeholder values such as `CHANGE_ME` are rejected.
 
-## 5. Open the dashboard
+## 4. Open the dashboard
 
-Open the Worker URL and paste the dashboard token. The engine starts on the next cron run, within 5 minutes. To start it now:
-
-```bash
-curl -X POST -H "authorization: Bearer $DASHBOARD_TOKEN" https://trencher.<sub>.workers.dev/api/ensure
-```
+Open the Worker URL and enter the dashboard token. The engine starts as soon as the dashboard makes its first request. If you never open the dashboard, the next cron run starts it within 5 minutes.
 
 What the dashboard shows:
 - tiles: equity, PnL today and over 30 days, open positions, profit factor, tokens screened in 24 hours
@@ -96,7 +121,7 @@ npx wrangler tail
 
 ## Changing settings
 
-Non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.example` works there, as a quoted string. Edit them and run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
+Non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.node.example` works there, as a quoted string. Edit them and push to `main` (option A), or run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
 
 ## Local development
 

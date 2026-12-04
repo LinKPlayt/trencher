@@ -84,6 +84,7 @@ export class TraderAgent {
     const path = url.pathname.replace(/^\/api/, '');
     const app = this.app;
     if (path === '/ensure') { await this.ensure(); return json({ ok: true, startError: this.startError }); }
+    if (!this.started && this.app) await this.ensure();
     if (!app) return json({ error: 'not initialised', startError: this.startError }, 503);
 
     if (req.method === 'GET') {

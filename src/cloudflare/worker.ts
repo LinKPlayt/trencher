@@ -11,6 +11,11 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** A usable token: set, long enough, and not a placeholder from an example file. */
+function tokenReady(token: string | undefined): token is string {
+  return !!token && token.length >= 16 && !/change[_-]?me|replace|example|your[_-]?token/i.test(token);
+}
+
 const trader = (env: Env) => env.TRADER.get(env.TRADER.idFromName('main'));
 
 const securityHeaders = {
@@ -27,11 +32,13 @@ export default {
       return new Response(DASHBOARD_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', ...securityHeaders } });
     }
     if (url.pathname === '/health') return new Response('ok');
+    // Public, reveals nothing secret: lets the dashboard show setup steps until a token is configured.
+    if (url.pathname === '/setup') return Response.json({ ready: tokenReady(env.DASHBOARD_TOKEN) }, { headers: { 'cache-control': 'no-store' } });
     if (!url.pathname.startsWith('/api/')) return new Response('not found', { status: 404 });
 
     // Every API call needs the dashboard token. No token configured = API disabled (fail closed).
     const token = env.DASHBOARD_TOKEN;
-    if (!token || token.length < 16) return Response.json({ error: 'set a DASHBOARD_TOKEN secret (16+ chars) to enable the API' }, { status: 503 });
+    if (!tokenReady(token)) return Response.json({ error: 'set a DASHBOARD_TOKEN secret (16+ chars) to enable the API', setup: true }, { status: 503 });
     const given = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     if (!safeEqual(given, token)) return Response.json({ error: 'unauthorized' }, { status: 401 });
 

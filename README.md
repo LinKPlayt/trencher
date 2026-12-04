@@ -17,7 +17,7 @@ It runs locally under Node, or fully on **Cloudflare**: a Worker plus a Durable 
 
 ```bash
 npm install
-cp .env.example .env          # defaults are safe: TRADING_MODE=paper
+cp .env.node.example .env     # defaults are safe: TRADING_MODE=paper
 
 npm run check -- <MINT>       # full safety report for one token
 npm run scan                  # one discovery + screening pass, no trades
@@ -32,14 +32,15 @@ State is kept in `data/trencher.db` (SQLite): the watchlist, creator history, kn
 
 ## Deploy to Cloudflare
 
-```bash
-npx wrangler login
-npm run cf:deploy
-npx wrangler secret put DASHBOARD_TOKEN   # 16+ random chars
-npx wrangler secret put RPC_URL           # private RPC recommended
-```
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LinKPlayt/trencher)
 
-Then open the Worker URL and paste the token. The full guide, including going live, alerts, costs and security, is in [docs/DEPLOY.md](docs/DEPLOY.md).
+There are three ways to deploy:
+
+- **One click:** use the button above. Cloudflare copies the repo to your GitHub account, creates the Worker and its Durable Object, and asks for two secrets: `DASHBOARD_TOKEN` (16+ random characters) and `RPC_URL`.
+- **From GitHub (Workers Builds):** connect this repo to a **Worker**, not a Pages project. Every push to `main` then deploys automatically. See [docs/DEPLOY.md](docs/DEPLOY.md#option-a-deploy-from-github-workers-builds) for the exact settings.
+- **From your terminal:** `npx wrangler login && npm run cf:deploy`, then `npx wrangler secret put DASHBOARD_TOKEN`.
+
+Then open the Worker URL and enter your token. Opening the dashboard starts the engine. The full guide, including going live, alerts, costs and security, is in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## How it works
 

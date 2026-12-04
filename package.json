@@ -20,11 +20,11 @@
     "ctl": "tsx src/cli/ctl.ts",
     "cf:dev": "wrangler dev",
     "cf:check": "wrangler deploy --dry-run --outdir dist",
-    "cf:deploy": "wrangler deploy"
+    "cf:deploy": "wrangler deploy",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
-    "@solana/web3.js": "^3.2.1",
     "bs58": "^6.0.0",
     "dotenv": "^18.0.10",
     "zod": "^4.6.7"
@@ -35,5 +35,18 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DASHBOARD_TOKEN": {
+        "description": "Password for the dashboard and API: **16+ random characters** (for example from a password manager). Keep it; you paste it into the dashboard to log in."
+      },
+      "RPC_URL": {
+        "description": "Solana RPC URL. The public `https://api.mainnet-beta.solana.com` works for a first try; a private RPC (Helius, Triton, QuickNode) is strongly recommended."
+      },
+      "TRADER": {
+        "description": "The trading engine (a Durable Object with its own SQLite database). Created automatically."
+      }
+    }
   }
 }

@@ -41,6 +41,7 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
   .scroll { overflow-x: auto; }
   .good { color: var(--good); } .bad { color: var(--bad); } .muted { color: var(--ink-2); }
   .banner { background: var(--warn-bg); border: 1px solid var(--ring); border-radius: 8px; padding: 10px 14px; }
+  .banner ol { margin: 6px 0 0; padding-left: 20px; } #setup { margin-bottom: 14px; }
   button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
   button:hover { border-color: var(--ink-2); }
   button.danger { border-color: var(--bad); color: var(--bad); }
@@ -56,7 +57,15 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
 <div id="login" hidden>
   <section>
     <h2>trencher dashboard</h2>
-    <p class="hint">Enter the DASHBOARD_TOKEN you set with <code>wrangler secret put DASHBOARD_TOKEN</code>. It is kept in this browser's local storage.</p>
+    <div id="setup" class="banner" hidden>
+      <strong>One setup step left.</strong> The dashboard password isn't set yet, so the API is locked.
+      <ol>
+        <li>In the Cloudflare dashboard open <em>Workers &amp; Pages</em> &rarr; <em>trencher</em> &rarr; <em>Settings</em> &rarr; <em>Variables and Secrets</em>.</li>
+        <li>Add a variable of type <strong>Secret</strong> named <code>DASHBOARD_TOKEN</code> with 16 or more random characters, and deploy.</li>
+        <li>Reload this page and enter that value below.</li>
+      </ol>
+    </div>
+    <p class="hint">Enter your DASHBOARD_TOKEN. It is kept in this browser's local storage.</p>
     <form id="loginForm"><input id="token" type="password" autocomplete="current-password" placeholder="dashboard token"> <button>Open</button></form>
     <p id="loginErr" class="bad"></p>
   </section>
@@ -131,11 +140,16 @@ export const DASHBOARD_HTML = /* html */ `<!doctype html>
     const res = await fetch('/api' + path, { ...init, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } });
     if (res.status === 401) { showLogin('Wrong token.'); throw new Error('unauthorized'); }
     const body = await res.json();
+    if (body.setup) { showLogin(); throw new Error('setup needed'); }
     if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status) + (body.startError ? ': ' + body.startError : ''));
     return body;
   }
 
-  function showLogin(msg) { $('app').hidden = true; $('login').hidden = false; $('loginErr').textContent = msg || ''; }
+  function showLogin(msg) { $('app').hidden = true; $('login').hidden = false; $('loginErr').textContent = msg || ''; checkSetup(); }
+  /** Asks the Worker (no token needed) whether DASHBOARD_TOKEN is configured, and shows the setup steps if not. */
+  async function checkSetup() {
+    try { const r = await fetch('/setup'); const b = await r.json(); $('setup').hidden = !!b.ready; } catch { /* ignore */ }
+  }
   $('loginForm').addEventListener('submit', (e) => { e.preventDefault(); token = $('token').value.trim(); localStorage.setItem('trencher.token', token); start(); });
   $('logout').addEventListener('click', () => { localStorage.removeItem('trencher.token'); token = ''; showLogin(); });
 

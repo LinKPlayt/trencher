@@ -1,0 +1,10 @@
+# Secrets for the Cloudflare Worker (the "Deploy to Cloudflare" button asks for these).
+# For local `npm run cf:dev`, copy this file to .dev.vars (gitignored).
+# All other settings live in wrangler.toml [vars]; the full list is in .env.node.example.
+
+# REQUIRED: the password for the dashboard and API. Use 16+ random characters.
+# The placeholder below is deliberately too short, so the API stays locked until you change it.
+DASHBOARD_TOKEN=CHANGE_ME
+
+# Solana RPC. The public endpoint works for a first try; a private one (Helius, Triton, QuickNode) is strongly recommended.
+RPC_URL=https://api.mainnet-beta.solana.com
