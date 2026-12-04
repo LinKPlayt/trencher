@@ -19,7 +19,7 @@ npm start                     # run the autonomous paper-trading loop
 npm test                      # unit tests (offline)
 ```
 
-Paper portfolio state is saved in `data/paper-portfolio.json`. To halt all new entries and exit open positions, create the kill-switch file: `touch data/KILL`.
+Paper portfolio state is saved in `data/paper-portfolio.json`. The watchlist, creator history and known rugs are saved in `data/trencher.db` (SQLite) and survive restarts. To halt all new entries and exit open positions, create the kill-switch file: `touch data/KILL`.
 
 ## How it works
 

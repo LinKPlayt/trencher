@@ -84,6 +84,19 @@ describe('launch-context filters', () => {
     expect(v.score).toBe(70);
   });
 
+  it('hard-rejects creators with rug history or the repeat-rugger flag', () => {
+    const a = goodToken(); a.launch = { ...launch, creatorRugs: 1 };
+    expect(failedIds(a)).toContain('creator_rugs');
+    const b = goodToken(); b.launch = { ...launch, creatorRugs: 0, creatorManyRugged: true };
+    expect(failedIds(b)).toContain('creator_rugs');
+    expect(evaluate(b, safetyCfg).safe).toBe(false);
+  });
+
+  it('hard-rejects tokens seen in the rug feed', () => {
+    const t = goodToken(); t.launch = { ...launch, tokenRugged: true };
+    expect(failedIds(t)).toContain('rug_feed');
+  });
+
   it('does not penalise tokens without launch data', () => {
     expect(evaluate(goodToken(), safetyCfg).score).toBe(100);
   });

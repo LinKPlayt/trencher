@@ -5,7 +5,7 @@ export const safetyCfg: SafetyConfig = {
   minLiquidityUsd: 10_000, minTokenAgeMinutes: 10, maxTokenAgeHours: 72, maxTop10HolderPct: 30,
   maxSingleHolderPct: 10, minLpLockedPct: 90, maxRugcheckScoreNormalised: 40, maxInsiderNetworkPct: 10,
   maxRoundTripLossPct: 10, maxPriceImpactPct: 5, minHolders: 150,
-  maxCreatorLaunches24h: 2, minMinutesToGraduate: 10, maxDevBuySol: 3,
+  maxCreatorLaunches24h: 2, maxCreatorRugs: 0, minMinutesToGraduate: 10, maxDevBuySol: 3,
 };
 
 /** A token that passes every filter. Tests mutate copies of it. */

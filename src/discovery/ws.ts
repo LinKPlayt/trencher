@@ -1,5 +1,7 @@
 import { log } from '../logger.js';
 
+const STABLE_AFTER_MS = 60_000;
+
 export interface ReconnectingWsOpts {
   url: string;
   name: string;
@@ -16,6 +18,7 @@ export class ReconnectingWs {
   private ws: WebSocket | null = null;
   private stopped = false;
   private attempt = 0;
+  private connectedAt = 0;
   private lastMsgAt = 0;
   private watchdog: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -50,7 +53,7 @@ export class ReconnectingWs {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
-      this.attempt = 0;
+      this.connectedAt = Date.now();
       this.lastMsgAt = Date.now();
       log.info(`${this.o.name}: connected`);
       this.o.onOpen((m) => ws.send(JSON.stringify(m)));
@@ -65,6 +68,8 @@ export class ReconnectingWs {
       this.connected = false;
       if (this.stopped) return;
       this.reconnects++;
+      // Only a connection that stayed up a while counts as healthy; flapping ones keep backing off.
+      if (was && Date.now() - this.connectedAt > STABLE_AFTER_MS) this.attempt = 0;
       const delay = Math.min(this.o.maxBackoffMs ?? 30_000, 1_000 * 2 ** this.attempt++);
       log.warn(`${this.o.name}: disconnected${was ? '' : ' (connect failed)'}, retry in ${delay / 1000}s`, { err: this.lastError });
       this.retryTimer = setTimeout(() => this.connect(), delay);

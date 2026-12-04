@@ -22,12 +22,13 @@ Goal: a complete, safe loop end to end, with no funds at risk.
 - [x] Watchlist with batched pre-screening, permanent/transient failure classification and backoff
 - [x] Launch-context filters: serial creator (hard), graduation speed, dev buy
 - [ ] More launchpads / AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium/Meteora pool creation
-- [ ] Persist watchlist + creator registry across restarts; seed creator history from RugCheck `creatorTokens`
-- Dev / creator reputation (previous launches, rug history), bundle and sniper detection, wallet funding clusters
+- [x] SQLite persistence: watchlist, creator launch history, known rugs survive restarts
+- [x] Creator reputation: RugCheck `creatorTokens` history + **live rug feed** (rug_feed and creator_rugs filters, emergency exit on a held token)
+- [ ] Bundle and sniper detection (first-block buyers), wallet funding clusters
 - Confirm mint/freeze authorities directly on-chain via RPC; a second independent security API
 - Full `simulateTransaction` honeypot test (buy + sell)
 - Watch open positions: exit on LP pull, a whale dumping, or an authority being re-enabled
-- SQLite store for every snapshot, verdict and trade (this becomes the AI's training and eval data)
+- Extend the SQLite store to every snapshot, verdict and trade (this becomes the AI's training and eval data)
 
 ## Phase 3: Live execution (small size)
 - `LiveExecutor`: Jupiter swap API → sign → send through a private RPC / Jito bundle → confirm, with retries
@@ -51,7 +52,8 @@ Goal: a complete, safe loop end to end, with no funds at risk.
 
 ## Known baseline limitations
 - Real-time sources cover pump.fun only. Other launchpads arrive only via DexScreener listings.
-- The watchlist, creator counts and re-entry cooldown are in memory and reset on restart.
+- The paper portfolio is still a JSON file. Moving it into SQLite comes with the trade journal.
+- Rug detection relies on RugCheck's feed. A rug it misses, or reports late, isn't caught by the emergency exit (the stop-loss still applies).
 - The `chain` source on the public RPC drops the connection now and then (it auto-reconnects). Use a private RPC for production.
 - Paper fills assume the quoted price with no extra slippage, plus a flat 0.0005 SOL fee per transaction.
 - RugCheck's public API is rate-limited. Heavy use will need an API key.

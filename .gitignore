@@ -5,3 +5,5 @@ keys/
 data/*.json
 !data/.gitkeep
 *.log
+data/*.db
+data/*.db-*

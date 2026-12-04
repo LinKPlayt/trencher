@@ -2,6 +2,8 @@ import type { Config } from '../config.js';
 import { bestMarket, getPairs } from '../data/dexscreener.js';
 import { getReport, normaliseReport } from '../data/rugcheck.js';
 import type { JupiterClient } from '../data/jupiter.js';
+import type { CreatorRegistry } from '../discovery/creators.js';
+import { withCreatorIntel } from '../discovery/launchInfo.js';
 import { log } from '../logger.js';
 import type { LaunchInfo, MarketData, SafetyVerdict, TokenSnapshot } from '../types.js';
 import { evaluate } from './index.js';
@@ -18,11 +20,29 @@ export interface ScreenContext {
   /** Market data fetched in advance (e.g. from a batched DexScreener call) - skips the per-token fetch. */
   prefetched?: { market?: MarketData; symbol?: string; name?: string };
   launch?: LaunchInfo;
+  /** Creator reputation store: enriched from the RugCheck report, then used by launch filters. */
+  creators?: CreatorRegistry;
 }
 
 const STAGE1 = [...MARKET_FILTERS, ...LAUNCH_FILTERS];
 const STAGE2 = [...STAGE1, ...RISK_FILTERS];
 const STAGE3 = [...STAGE2, ...TRADE_FILTERS];
+
+/**
+ * The RugCheck report knows the creator and (for active creators) their other tokens.
+ * Record that history, note rugs, then recompute launch context so serial/rug filters see it.
+ */
+function learnFromReport(mint: string, snap: TokenSnapshot, report: Awaited<ReturnType<typeof getReport>>, ctx: ScreenContext): LaunchInfo | undefined {
+  const { creators } = ctx;
+  const creator = snap.launch?.creator ?? report.creator;
+  if (!creators || !creator) return snap.launch;
+  if (report.creatorTokens?.length) creators.recordHistory(creator, report.creatorTokens);
+  if (report.rugged) creators.recordRug({ mint, creator, ruggedAt: Date.now(), manyRugged: false, source: 'rugcheck-report' });
+  const base = snap.launch ?? { platform: report.launchpad?.platform ?? 'unknown' };
+  return withCreatorIntel({
+    platform: base.platform, creator, launchedAt: base.launchedAt, graduatedAt: base.graduatedAt, devBuySol: base.devBuySol,
+  }, mint, creators);
+}
 
 /** Stage 1 only: no API calls. Used to pre-filter watchlist entries from batched market data. */
 export function preScreen(snapshot: TokenSnapshot, cfg: Config): SafetyVerdict {
@@ -44,7 +64,9 @@ export async function screenToken(mint: string, cfg: Config, jup: JupiterClient,
     let v = evaluate(snapshot, cfg.safety, STAGE1);
     if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'market' };
 
-    snapshot.risk = normaliseReport(await getReport(mint), market ? [market.pairAddress] : []);
+    const report = await getReport(mint);
+    snapshot.risk = normaliseReport(report, market ? [market.pairAddress] : []);
+    snapshot.launch = learnFromReport(mint, snapshot, report, ctx);
     v = evaluate(snapshot, cfg.safety, STAGE2);
     if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'risk' };
 

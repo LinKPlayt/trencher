@@ -18,7 +18,9 @@ These filters cover the rug-pull checks most widely recommended by the Solana co
 
 | id | type | check | default |
 |---|---|---|---|
-| `serial_creator` | hard | Creator launched too many tokens in 24 h (serial rugger). Passes if the creator is unknown. | ≤ 2 |
+| `rug_feed` | hard | The token appeared in RugCheck's live rug feed. | |
+| `creator_rugs` | hard | Creator has confirmed rugs, or RugCheck flags them as a repeat rugger. Passes if the creator is unknown. | 0 rugs |
+| `serial_creator` | hard | Creator launched too many tokens in 24 h (live sightings + RugCheck `creatorTokens`). Passes if the creator is unknown. | ≤ 2 |
 | `graduation_speed` | soft | Bonding curve filled suspiciously fast (bundled or botted). | ≥ 10 min |
 | `dev_buy` | soft | Large creator buy at launch, meaning a big bag ready to dump. | ≤ 3 SOL |
 

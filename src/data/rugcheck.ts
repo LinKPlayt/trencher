@@ -36,6 +36,8 @@ export interface RugcheckReport {
   knownAccounts?: Record<string, { name: string; type: string }> | null;
   insiderNetworks?: { tokenAmount?: number }[] | null;
   launchpad?: { platform?: string } | null;
+  /** Other tokens by the same creator (populated for active creators). */
+  creatorTokens?: { mint: string; marketCap?: number; createdAt: string }[] | null;
 }
 
 export async function getReport(mint: string): Promise<RugcheckReport> {

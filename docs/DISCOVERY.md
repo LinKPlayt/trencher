@@ -38,19 +38,50 @@ pump.fun creates about 50k tokens a day, and almost all of them die on the bondi
 - **Transient failures** reschedule it with backoff: 2 → 4 → 8 → … → 30 min, up to 12 checks or `MAX_TOKEN_AGE_HOURS`.
 - After a position closes, the token is re-queued after a 6 h cooldown.
 
+## Creator reputation
+
+Each creator wallet builds up a record from three inputs:
+
+| input | what it adds |
+|---|---|
+| Launches we see live (`chain`, `pumpportal`) | Launch time per creator, from the moment the bot starts. |
+| RugCheck report `creatorTokens` | The creator's other recent tokens, fetched whenever a token reaches stage 2. A serial launcher is caught even if we never saw their earlier launches. |
+| **RugCheck live rug feed** (`/v1/stats/rugs/stream` SSE, backfilled from `/ticker` on every connect) | Confirmed rugs: mint, creator, time to rug, liquidity pulled, and RugCheck's `manyRugged` (repeat-rugger) flag. |
+
+When a rug arrives:
+
+- The creator is marked as a rugger.
+- The token is dropped from the watchlist for good. It is never re-queued, even if it graduates later.
+- **If we hold it, the engine sells immediately**, without waiting for the next tick.
+
 ## Launch-context filters
 
 | id | type | check |
 |---|---|---|
-| `serial_creator` | hard | Creator launched more than `MAX_CREATOR_LAUNCHES_24H` tokens in the last 24 h, as observed by us. |
+| `rug_feed` | hard | The token itself appears in the rug feed. |
+| `creator_rugs` | hard | Creator has more than `MAX_CREATOR_RUGS` confirmed rugs (default 0), or is flagged as a repeat rugger. |
+| `serial_creator` | hard | Creator launched more than `MAX_CREATOR_LAUNCHES_24H` tokens in the last 24 h, counting live sightings plus RugCheck history. |
 | `graduation_speed` | soft | Filled the curve in under `MIN_MINUTES_TO_GRADUATE`. Usually bundled or botted supply. |
 | `dev_buy` | soft | Creator bought more than `MAX_DEV_BUY_SOL` at launch. |
 
-Creator counts only include launches we've seen, so they are a lower bound until the bot has been running for 24 h. They are not persisted yet.
+The free launch-context filters run in stage 1. They run again in stage 2, after the RugCheck report has added creator history, so a serial or rugging creator found there is rejected before the Jupiter check.
+
+## Persistence (`DB_PATH`, default `data/trencher.db`)
+
+SQLite, using Node's built-in `node:sqlite` (no extra dependency).
+
+| table | contents | retention |
+|---|---|---|
+| `watchlist` | Every tracked token: state, next check, launch context. Saved every 30 s and on shutdown. | `MAX_TOKEN_AGE_HOURS` |
+| `creator_launches` | creator → mint → launch time, source `observed` or `rugcheck`. | 30 days (2 days kept in memory) |
+| `rugs` | Every confirmed rug and its creator. | forever |
+
+On restart, the watchlist (including retry schedules and re-entry cooldowns), creator history and known rugs are restored. Creator counts are only a lower bound for the first 24 h of observation. They never go below what RugCheck reports.
 
 ## Tools
 
 ```bash
-npm run watch               # live graduations + per-source health/latency
+npm run watch               # live graduations, rugs, per-source health/latency
 npm run watch -- --launches # also print every launch (noisy: ~30+/min)
+npm run check -- <MINT>     # includes the creator's launch/rug record
 ```

@@ -3,6 +3,7 @@ import { bestMarket, getPairsBatch } from './data/dexscreener.js';
 import type { JupiterClient } from './data/jupiter.js';
 import type { DiscoveryHub } from './discovery/hub.js';
 import type { WatchEntry } from './discovery/watchlist.js';
+import { withCreatorIntel } from './discovery/launchInfo.js';
 import type { Executor } from './execution/executor.js';
 import { log } from './logger.js';
 import type { Portfolio } from './portfolio/portfolio.js';
@@ -31,15 +32,30 @@ const STATUS_EVERY_TICKS = 20;
 export class Engine {
   private running = false;
   private ticks = 0;
+  /** Mints with a sell in progress - prevents a tick and a rug alert selling the same position twice. */
+  private selling = new Set<string>();
 
-  constructor(private d: EngineDeps) {}
+  constructor(private d: EngineDeps) {
+    d.hub.onRug((r) => {
+      if (!this.d.portfolio.holds(r.mint)) return;
+      log.warn(`RUG ALERT on held token ${r.mint} - emergency exit`, { creator: r.creator, liquidityPulledUsd: r.liquidityPulledUsd });
+      void this.exit(r.mint, 'rug detected (RugCheck feed)');
+    });
+  }
 
   async run(): Promise<void> {
     this.running = true;
     this.d.hub.start();
-    const stop = () => { log.info('stopping after current tick...'); this.running = false; };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+    const stop = () => {
+      if (!this.running) { log.warn('forced exit'); process.exit(1); }
+      log.info('stopping after current tick... (Ctrl+C again to force)');
+      this.running = false;
+      this.d.hub.flush();
+    };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    // SQLite writes are synchronous, so this final save works even on an abrupt exit.
+    process.once('exit', () => this.d.hub.flush());
 
     while (this.running) {
       const started = Date.now();
@@ -74,14 +90,11 @@ export class Engine {
   }
 
   launchInfo(e: WatchEntry): LaunchInfo {
-    return {
-      platform: e.platform,
-      creator: e.creator,
-      launchedAt: e.launchedAt,
-      graduatedAt: e.graduatedAt,
-      devBuySol: e.devBuySol,
-      creatorLaunches24h: e.creator ? this.d.hub.creators.launchesLast24h(e.creator) : undefined,
-    };
+    return withCreatorIntel(
+      { platform: e.platform, creator: e.creator, launchedAt: e.launchedAt, graduatedAt: e.graduatedAt, devBuySol: e.devBuySol },
+      e.mint,
+      this.d.hub.creators,
+    );
   }
 
   /**
@@ -110,7 +123,8 @@ export class Engine {
 
     const passed: ScreenResult[] = [];
     for (const { entry, pre, launch } of survivors.slice(0, this.d.cfg.discovery.maxScreensPerTick)) {
-      const r = await screenToken(entry.mint, this.d.cfg, this.d.jup, { prefetched: pre, launch });
+      const r = await screenToken(entry.mint, this.d.cfg, this.d.jup, { prefetched: pre, launch, creators: this.d.hub.creators });
+      if (!entry.creator && r.snapshot.launch?.creator) entry.creator = r.snapshot.launch.creator;
       watchlist.recordCheck(entry.mint, failures(r.verdict));
       if (r.verdict.safe) {
         log.info(`PASS ${r.snapshot.symbol}`, { mint: entry.mint, score: r.verdict.score, graduated: !!entry.graduatedAt, sources: entry.sources });
@@ -136,26 +150,42 @@ export class Engine {
 
   private async manageOpenPositions() {
     for (const p of [...this.d.portfolio.positions]) {
+      if (this.selling.has(p.mint)) continue;
       try {
+        if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 'rug detected (RugCheck feed)'); continue; }
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokenAmountRaw));
         this.d.portfolio.mark(p.mint, value);
         const reason = this.d.risk.exitReason(p, value);
-        if (!reason) continue;
-        const fill = await this.d.executor.sell(p.mint, BigInt(p.tokenAmountRaw));
-        const t = this.d.portfolio.close(p.mint, fill.solReceived, reason);
-        this.d.hub.watchlist.requeue(p.mint, Date.now() + REENTRY_COOLDOWN_MS);
-        log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +t.pnlSol.toFixed(4), pnlPct: +t.pnlPct.toFixed(1) });
+        if (reason) await this.exit(p.mint, reason);
       } catch (err) {
         // A failing sell quote on a held token is itself a red flag - surface it loudly.
-        log.warn(`could not value/sell ${p.symbol}`, { mint: p.mint, err: String(err) });
+        log.warn(`could not value ${p.symbol}`, { mint: p.mint, err: String(err) });
       }
+    }
+  }
+
+  private async exit(mint: string, reason: string) {
+    const p = this.d.portfolio.positions.find((x) => x.mint === mint);
+    if (!p || this.selling.has(mint)) return;
+    this.selling.add(mint);
+    try {
+      const fill = await this.d.executor.sell(mint, BigInt(p.tokenAmountRaw));
+      const t = this.d.portfolio.close(mint, fill.solReceived, reason);
+      // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
+      if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
+      log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +t.pnlSol.toFixed(4), pnlPct: +t.pnlPct.toFixed(1) });
+    } catch (err) {
+      log.warn(`sell failed ${p.symbol} (${reason})`, { mint, err: String(err) });
+    } finally {
+      this.selling.delete(mint);
     }
   }
 
   private logStatus() {
     const s = this.d.hub.stats();
     const src = Object.fromEntries(Object.entries(s.sources).map(([k, v]) => [k, `${v.connected ? 'up' : 'DOWN'} ${v.events}ev ${v.firstSightings}first`]));
-    log.info('status', { ...this.summary(), launches: s.launches, graduations: s.graduations, watch: s.watchlist, sources: src });
+    const rug = s.rugFeed ? `${s.rugFeed.connected ? 'up' : 'DOWN'} ${s.rugFeed.events}ev` : 'off';
+    log.info('status', { ...this.summary(), launches: s.launches, graduations: s.graduations, rugsKnown: s.rugsKnown, watch: s.watchlist, sources: src, rugFeed: rug });
   }
 
   private summary() {

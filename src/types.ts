@@ -20,8 +20,16 @@ export interface LaunchInfo {
   launchedAt?: number;
   graduatedAt?: number;
   devBuySol?: number;
-  /** Launches by this creator in the last 24h that WE observed (lower bound). */
+  /** Launches by this creator in the last 24h (observed live + RugCheck history). */
   creatorLaunches24h?: number;
+  /** All launches we know of for this creator. */
+  creatorKnownLaunches?: number;
+  /** Confirmed rugs by this creator (RugCheck rug feed / reports). */
+  creatorRugs?: number;
+  /** RugCheck flags this creator as a repeat rugger. */
+  creatorManyRugged?: boolean;
+  /** This token itself appeared in the rug feed. */
+  tokenRugged?: boolean;
 }
 
 export interface MarketData {

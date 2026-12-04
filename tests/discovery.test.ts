@@ -107,7 +107,7 @@ describe('DiscoveryHub', () => {
   it('dedupes the same event across sources and counts creator launches once', () => {
     const w = new Watchlist(opts);
     const creators = new CreatorRegistry();
-    const hub = new DiscoveryHub([], w, creators);
+    const hub = new DiscoveryHub([], w, { creators });
     const firsts: string[] = [];
     hub.onEvent((e, _entry, first) => first && firsts.push(e.source));
     hub.ingest(ev('launch', 'A', 1, { source: 'pumpportal', creator: 'Dev' }));

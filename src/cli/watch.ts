@@ -37,6 +37,13 @@ hub.onEvent((e, entry, isFirst) => {
   }
 });
 
+hub.onRug((r, isNew) => {
+  if (!isNew) return;
+  const tracked = hub.watchlist.get(r.mint) ? ' [was on watchlist]' : '';
+  const pulled = Math.round(r.liquidityPulledUsd ?? 0);
+  console.log(`${time()} RUG       ${r.mint}  ${r.timeToRugMinutes ?? '?'}m after launch, $${pulled} pulled${r.manyRugged ? ', REPEAT RUGGER' : ''}${tracked}`);
+});
+
 hub.start();
 console.log(`watching: ${config.discovery.sources.join(', ')}  (Ctrl+C to stop)\n`);
 
@@ -45,8 +52,10 @@ setInterval(() => {
   const s = hub.stats();
   const src = Object.entries(s.sources).map(([k, v]) => `${k}:${v.connected ? 'up' : 'DOWN'}/${v.events}ev/${v.firstSightings}first`).join('  ');
   const lags = Object.entries(lag).map(([k, v]) => `${k} median ${median(v)}ms (n=${v.length})`).join('; ');
-  console.log(`\n--- ${time()} launches ${s.launches}, graduations ${s.graduations}, creators ${s.creatorsTracked} | ${src}${lags ? `\n    latency: ${lags}` : ''}\n`);
+  const rug = s.rugFeed ? `rugfeed:${s.rugFeed.connected ? 'up' : 'DOWN'}/${s.rugFeed.events}ev` : 'rugfeed:off';
+  console.log(`\n--- ${time()} launches ${s.launches}, graduations ${s.graduations}, creators ${s.creatorsTracked}, rugs known ${s.rugsKnown} | ${src}  ${rug}${lags ? `\n    latency: ${lags}` : ''}\n`);
 }, 30_000).unref();
 
 process.on('SIGINT', () => { hub.stop(); process.exit(0); });
+process.on('SIGTERM', () => { hub.stop(); process.exit(0); });
 await new Promise(() => {});

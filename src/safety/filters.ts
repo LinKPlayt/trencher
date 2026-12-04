@@ -142,6 +142,17 @@ export const serialCreator: Filter = (t, c) => {
   return hard('serial_creator', n <= c.maxCreatorLaunches24h, `creator launched ${n} tokens in 24h (max ${c.maxCreatorLaunches24h})`);
 };
 
+export const creatorRugHistory: Filter = (t, c) => {
+  const l = t.launch;
+  if (!l?.creator) return hard('creator_rugs', true, 'creator unknown');
+  const rugs = l.creatorRugs ?? 0;
+  if (l.creatorManyRugged) return hard('creator_rugs', false, `creator flagged as repeat rugger (${rugs} known rugs)`);
+  return hard('creator_rugs', rugs <= c.maxCreatorRugs, `creator has ${rugs} known rugs (max ${c.maxCreatorRugs})`);
+};
+
+export const notInRugFeed: Filter = (t) =>
+  hard('rug_feed', !t.launch?.tokenRugged, t.launch?.tokenRugged ? 'token appeared in RugCheck rug feed' : 'ok');
+
 export const graduationSpeed: Filter = (t, c) => {
   const l = t.launch;
   if (l?.launchedAt === undefined || l.graduatedAt === undefined) return soft('graduation_speed', true, 'n/a');
@@ -188,7 +199,7 @@ export const RISK_FILTERS: Filter[] = [
 ];
 
 /** Filters needing launch context only (no API calls). Run with the market stage. */
-export const LAUNCH_FILTERS: Filter[] = [serialCreator, graduationSpeed, devBuy];
+export const LAUNCH_FILTERS: Filter[] = [notInRugFeed, creatorRugHistory, serialCreator, graduationSpeed, devBuy];
 
 /** Filters needing the Jupiter round-trip simulation. */
 export const TRADE_FILTERS: Filter[] = [sellable, roundTripLoss, priceImpact];
