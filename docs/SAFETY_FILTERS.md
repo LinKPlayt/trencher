@@ -1,0 +1,56 @@
+# Safety filters
+
+These filters cover the rug-pull checks most widely recommended by the Solana community. RugCheck, GMGN, Birdeye, SolSniffer and DexScreener's audit panel all check some combination of them. Each filter is a pure function in `src/safety/filters.ts`, and each threshold can be changed in `.env`.
+
+**Principle: fail closed.** If a hard filter can't verify something (missing data, API error), the token is rejected.
+
+- **Hard** filter: vetoes the trade.
+- **Soft** filter: costs 15 points of the 0–100 safety score, which the strategy uses for ranking.
+
+## Stage 1: Market (DexScreener, cheap)
+
+| id | type | check | default |
+|---|---|---|---|
+| `min_liquidity` | hard | Pool liquidity in USD. Thin pools can be drained or manipulated. | ≥ $10k |
+| `token_age` | hard | Skips the first minutes (snipers and bundles dumping) and anything stale. | 10 min – 72 h |
+
+## Stage 2: Contract and holders (RugCheck report)
+
+| id | type | check | default |
+|---|---|---|---|
+| `not_rugged` | hard | RugCheck has flagged the token as rugged. | |
+| `mint_authority` | hard | Mint authority revoked. Otherwise the dev can print unlimited supply. | revoked |
+| `freeze_authority` | hard | Freeze authority revoked. Otherwise the dev can freeze your tokens (honeypot). | revoked |
+| `token_extensions` | hard | Token-2022 traps: permanent delegate, transfer hook, pausable, non-transferable, transfer fee. | none |
+| `rugcheck_danger` | hard | No risks at RugCheck's `danger` level. | 0 |
+| `rugcheck_score` | hard | RugCheck `score_normalised` (lower is safer). | ≤ 40 |
+| `lp_locked` | hard | Share of LP burned or locked, weighted by liquidity. Bonding curves count as locked. | ≥ 90% |
+| `top10_holders` | hard | Supply held by the top 10 wallets, **excluding pools, AMMs and lockers**. | ≤ 30% |
+| `single_holder` | hard | Largest single non-pool wallet. | ≤ 10% |
+| `insiders` | hard | Supply held by insider or bundled wallet networks that RugCheck detected. | ≤ 10% |
+| `min_holders` | hard | Total holder count. | ≥ 150 |
+| `metadata_immutable` | soft | Mutable metadata lets the name or image be swapped (used in rebrand scams). | |
+| `creator_balance` | soft | Creator still holds a large share. | ≤ 10% |
+| `organic_activity` | soft | At least 50 tx/h and at least 15% of them sells. Many buys with no sells is the classic honeypot pattern. | |
+| `socials` | soft | Has a website or social links. | |
+
+## Stage 3: Tradability (Jupiter round-trip simulation)
+
+Gets a Jupiter quote for **SOL → token** at our position size, then a quote for **token → SOL** for the amount we'd receive.
+
+| id | type | check | default |
+|---|---|---|---|
+| `sellable` | hard | A sell route exists. If there is no route, it's a honeypot. | |
+| `roundtrip_loss` | hard | Total loss across the round trip: fees, impact and hidden tax. | ≤ 10% |
+| `price_impact` | hard | Worst-side price impact at our size. | ≤ 5% |
+
+**Limits:** these are quotes, not simulated transactions. They don't run transfer hooks or freeze checks, which Stage 2 covers. Phase 2 adds `simulateTransaction` of a real swap for full honeypot detection.
+
+## Planned additions (Phase 2)
+
+- Dev wallet history: how many tokens this creator launched before, and how many rugged.
+- Bundle and sniper detection from first-block buyers. Wallet funding graph (same funder → sybil).
+- On-chain verification of authorities via RPC, so a stale RugCheck cache can't fool us.
+- A second independent risk source (e.g. GoPlus / SolSniffer / Birdeye security) with cross-checking.
+- Liquidity-removal watcher for open positions (exit immediately if LP drops).
+- Full transaction simulation of buy *and* sell.

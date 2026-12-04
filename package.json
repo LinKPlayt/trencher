@@ -1,0 +1,31 @@
+{
+  "name": "trencher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autonomous Solana meme coin trading wallet with layered rug-pull filters",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "scan": "tsx src/cli/scan.ts",
+    "check": "tsx src/cli/check.ts",
+    "wallet:new": "tsx src/cli/newWallet.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^3.2.1",
+    "bs58": "^6.0.0",
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

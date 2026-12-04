@@ -1,0 +1,170 @@
+import type { SafetyConfig } from '../config.js';
+import type { FilterResult, TokenSnapshot } from '../types.js';
+
+/**
+ * Each filter is a pure function of the snapshot + config.
+ * Missing data is treated as a FAIL for hard filters: if we can't verify it, we don't trade it.
+ */
+export type Filter = (t: TokenSnapshot, c: SafetyConfig) => FilterResult;
+
+const hard = (id: string, pass: boolean, reason: string): FilterResult => ({ id, pass, severity: 'hard', reason });
+const soft = (id: string, pass: boolean, reason: string): FilterResult => ({ id, pass, severity: 'soft', reason });
+const pct = (n: number) => `${n.toFixed(1)}%`;
+
+// ---------- Contract / authority checks ----------
+
+export const mintAuthorityRevoked: Filter = (t) =>
+  !t.risk
+    ? hard('mint_authority', false, 'no risk data')
+    : hard('mint_authority', t.risk.mintAuthority === null,
+        t.risk.mintAuthority ? `mint authority active (${t.risk.mintAuthority}) - supply can be inflated` : 'revoked');
+
+export const freezeAuthorityRevoked: Filter = (t) =>
+  !t.risk
+    ? hard('freeze_authority', false, 'no risk data')
+    : hard('freeze_authority', t.risk.freezeAuthority === null,
+        t.risk.freezeAuthority ? `freeze authority active - your tokens can be frozen` : 'revoked');
+
+export const noDangerousExtensions: Filter = (t) => {
+  if (!t.risk) return hard('token_extensions', false, 'no risk data');
+  const bad: string[] = [];
+  if (t.risk.hasPermanentDelegate) bad.push('permanent delegate (can move/burn your tokens)');
+  if (t.risk.hasTransferHook) bad.push('transfer hook (can block sells)');
+  if (t.risk.isNonTransferable) bad.push('non-transferable');
+  if (t.risk.isPausable) bad.push('pausable');
+  if (t.risk.transferFeePct > 0) bad.push(`transfer fee ${pct(t.risk.transferFeePct)}`);
+  return hard('token_extensions', bad.length === 0, bad.length ? bad.join('; ') : 'none');
+};
+
+export const notRugged: Filter = (t) =>
+  !t.risk
+    ? hard('not_rugged', false, 'no risk data')
+    : hard('not_rugged', !t.risk.rugged, t.risk.rugged ? 'flagged as rugged by RugCheck' : 'ok');
+
+export const noDangerRisks: Filter = (t) => {
+  if (!t.risk) return hard('rugcheck_danger', false, 'no risk data');
+  const danger = t.risk.risks.filter((r) => r.level === 'danger');
+  return hard('rugcheck_danger', danger.length === 0, danger.length ? danger.map((r) => r.name).join('; ') : 'no danger-level risks');
+};
+
+export const rugcheckScore: Filter = (t, c) =>
+  !t.risk
+    ? hard('rugcheck_score', false, 'no risk data')
+    : hard('rugcheck_score', t.risk.scoreNormalised <= c.maxRugcheckScoreNormalised,
+        `score_normalised ${t.risk.scoreNormalised} (max ${c.maxRugcheckScoreNormalised})`);
+
+export const metadataImmutable: Filter = (t) =>
+  !t.risk
+    ? soft('metadata_immutable', false, 'no risk data')
+    : soft('metadata_immutable', !t.risk.metadataMutable, t.risk.metadataMutable ? 'metadata is mutable (name/image can change)' : 'immutable');
+
+// ---------- Liquidity ----------
+
+export const lpLocked: Filter = (t, c) =>
+  !t.risk
+    ? hard('lp_locked', false, 'no risk data')
+    : hard('lp_locked', t.risk.lpLockedPct >= c.minLpLockedPct, `LP locked/burned ${pct(t.risk.lpLockedPct)} (min ${c.minLpLockedPct}%)`);
+
+export const minLiquidity: Filter = (t, c) => {
+  const liq = Math.max(t.market?.liquidityUsd ?? 0, t.risk?.totalMarketLiquidityUsd ?? 0);
+  return hard('min_liquidity', liq >= c.minLiquidityUsd, `liquidity $${Math.round(liq)} (min $${c.minLiquidityUsd})`);
+};
+
+// ---------- Holder distribution ----------
+
+/** Holders excluding pools / AMMs / lockers - those aren't "whales", they're the market. */
+export function realHolders(t: TokenSnapshot) {
+  if (!t.risk) return [];
+  const pools = new Set(t.risk.poolAddresses);
+  if (t.market?.pairAddress) pools.add(t.market.pairAddress);
+  return t.risk.topHolders.filter((h) => !pools.has(h.address) && !pools.has(h.owner));
+}
+
+export const top10Concentration: Filter = (t, c) => {
+  if (!t.risk) return hard('top10_holders', false, 'no risk data');
+  const sum = realHolders(t).slice(0, 10).reduce((s, h) => s + h.pct, 0);
+  return hard('top10_holders', sum <= c.maxTop10HolderPct, `top 10 hold ${pct(sum)} (max ${c.maxTop10HolderPct}%)`);
+};
+
+export const singleHolderMax: Filter = (t, c) => {
+  if (!t.risk) return hard('single_holder', false, 'no risk data');
+  const top = realHolders(t)[0];
+  const p = top?.pct ?? 0;
+  return hard('single_holder', p <= c.maxSingleHolderPct, `largest holder ${pct(p)} (max ${c.maxSingleHolderPct}%)`);
+};
+
+export const insiderNetworks: Filter = (t, c) => {
+  if (!t.risk) return hard('insiders', false, 'no risk data');
+  const flagged = realHolders(t).filter((h) => h.insider).reduce((s, h) => s + h.pct, 0);
+  const p = Math.max(t.risk.insiderNetworkPct, flagged);
+  return hard('insiders', p <= c.maxInsiderNetworkPct, `insider/bundled wallets hold ${pct(p)} (max ${c.maxInsiderNetworkPct}%)`);
+};
+
+export const creatorHoldings: Filter = (t, c) => {
+  if (!t.risk) return soft('creator_balance', false, 'no risk data');
+  const p = t.risk.creatorBalancePct;
+  return soft('creator_balance', p <= c.maxSingleHolderPct, `creator holds ${pct(p)}`);
+};
+
+export const minHolders: Filter = (t, c) => {
+  const n = t.risk?.totalHolders ?? 0;
+  return hard('min_holders', n >= c.minHolders, `${n} holders (min ${c.minHolders})`);
+};
+
+// ---------- Age / activity ----------
+
+export const tokenAge: Filter = (t, c) => {
+  const created = t.market?.pairCreatedAt;
+  if (!created) return hard('token_age', false, 'unknown pair age');
+  const mins = (Date.now() - created) / 60_000;
+  const ok = mins >= c.minTokenAgeMinutes && mins <= c.maxTokenAgeHours * 60;
+  return hard('token_age', ok, `age ${mins.toFixed(0)}m (window ${c.minTokenAgeMinutes}m-${c.maxTokenAgeHours}h)`);
+};
+
+export const organicActivity: Filter = (t) => {
+  const m = t.market;
+  if (!m) return soft('organic_activity', false, 'no market data');
+  const total = m.buysH1 + m.sellsH1;
+  // Lots of buys with ~zero sells is the classic honeypot signature.
+  const sellRatio = total > 0 ? m.sellsH1 / total : 0;
+  const ok = total >= 50 && sellRatio >= 0.15;
+  return soft('organic_activity', ok, `${total} tx/h, ${pct(sellRatio * 100)} sells`);
+};
+
+export const hasSocials: Filter = (t) =>
+  soft('socials', !!t.market && (t.market.hasSocials || t.market.hasWebsite), t.market?.hasSocials ? 'has socials' : 'no socials/website');
+
+// ---------- Tradability (honeypot simulation) ----------
+
+export const sellable: Filter = (t) =>
+  !t.tradability
+    ? hard('sellable', false, 'not simulated')
+    : hard('sellable', t.tradability.buyable && t.tradability.sellable,
+        t.tradability.sellable ? 'round-trip quote ok' : `cannot sell: ${t.tradability.error ?? 'no route'}`);
+
+export const roundTripLoss: Filter = (t, c) =>
+  !t.tradability
+    ? hard('roundtrip_loss', false, 'not simulated')
+    : hard('roundtrip_loss', t.tradability.roundTripLossPct <= c.maxRoundTripLossPct,
+        `round-trip loss ${pct(t.tradability.roundTripLossPct)} (max ${c.maxRoundTripLossPct}%) - hidden tax / thin book`);
+
+export const priceImpact: Filter = (t, c) => {
+  if (!t.tradability) return hard('price_impact', false, 'not simulated');
+  const p = Math.max(t.tradability.buyPriceImpactPct, t.tradability.sellPriceImpactPct);
+  return hard('price_impact', p <= c.maxPriceImpactPct, `price impact ${pct(p)} at position size (max ${c.maxPriceImpactPct}%)`);
+};
+
+/** Cheap filters that only need DexScreener data - run first to avoid wasting API calls. */
+export const MARKET_FILTERS: Filter[] = [minLiquidity, tokenAge];
+
+/** Filters needing RugCheck. */
+export const RISK_FILTERS: Filter[] = [
+  notRugged, mintAuthorityRevoked, freezeAuthorityRevoked, noDangerousExtensions, noDangerRisks,
+  rugcheckScore, lpLocked, top10Concentration, singleHolderMax, insiderNetworks, minHolders,
+  metadataImmutable, creatorHoldings, organicActivity, hasSocials,
+];
+
+/** Filters needing the Jupiter round-trip simulation. */
+export const TRADE_FILTERS: Filter[] = [sellable, roundTripLoss, priceImpact];
+
+export const ALL_FILTERS: Filter[] = [...MARKET_FILTERS, ...RISK_FILTERS, ...TRADE_FILTERS];
