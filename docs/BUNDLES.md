@@ -52,7 +52,7 @@ A bundle that has already sold can't dump on us again. The hard filters therefor
 | `insider_holdings` | hard | Dev + bundle + sniper wallets still hold too much. | ≤ 15% |
 | `funding_cluster` | hard, permanent | One fresh or early cluster holds too much, **or** dev-linked wallets hold too much. | ≤ 10% / ≤ 5% |
 | `bundle_launch` | soft | Creation-block bundle was over 10% of supply, or there were multi-wallet buy transactions. | ≤ 10% |
-| `fresh_holders` | soft | More than half of the top 10 holders are fresh wallets. | ≤ 50% |
+| `fresh_holders` | soft / hard | More than half of the top 10 holders are fresh wallets is a warning; more than `MAX_FRESH_TOP10` (80%) vetoes the trade. | ≤ 50% |
 
 The analysis is skipped (filters show `n/a`) when `BUNDLE_ANALYSIS=false`. Early-trade signals are `n/a` for tokens whose launch the chain source didn't see (e.g. DexScreener-only listings). The funding graph still runs for those.
 

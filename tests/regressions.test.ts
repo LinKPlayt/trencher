@@ -87,7 +87,7 @@ describe('Round 3 fixes', () => {
     const { openDb } = await import('../src/store/db.js');
     const db = openDb(':memory:');
     const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
-    expect(a.strategy.name).toBe('momentum-v0');
+    expect(a.strategy.name).toBe('momentum-v1');
     expect(() => a.setStrategy('ai')).toThrow(/momentum/); // the paid Claude option is gone
     a.setStrategy('adaptive');
     expect(a.engine.status().strategy).toBe('adaptive-v1');
@@ -96,7 +96,7 @@ describe('Round 3 fixes', () => {
     // An "ai" choice saved by an older version, or STRATEGY=ai in old config, falls back to the rules.
     db.run("UPDATE kv SET value = '\"ai\"' WHERE key = 'strategy.choice'");
     const old = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', STRATEGY: 'ai' }), db);
-    expect(old.strategy.name).toBe('momentum-v0');
+    expect(old.strategy.name).toBe('momentum-v1');
     [a, restarted, old].forEach((x) => x.engine.stop());
   });
 
@@ -112,5 +112,44 @@ describe('Round 3 fixes', () => {
     j.recordScreening({ snapshot: snap, verdict, stoppedAt: 'market' });
     expect(db.get<{ reason: string }>('SELECT reason FROM screenings LIMIT 1')!.reason).toBe('liquidity $4000 (min $10000)');
     expect(buildReport(db, 'paper', Date.now(), 86_400_000).screenings24h).toEqual({ total: 1, passed: 0 });
+  });
+});
+
+describe('Round 4: paper trades that passed every filter and rugged', () => {
+  const at = Date.now();
+  async function snap(o: { liq: number; vol1h: number; buys: number; sells: number; chg5m: number; chg1h: number; ageMin: number; freshTop10?: number }) {
+    const { goodToken } = await import('./fixtures.js');
+    const t = goodToken();
+    t.fetchedAt = at;
+    t.market = { ...t.market!, liquidityUsd: o.liq, volumeH1Usd: o.vol1h, buysH1: o.buys, sellsH1: o.sells, priceChangeM5Pct: o.chg5m, priceChangeH1Pct: o.chg1h, pairCreatedAt: at - o.ageMin * 60_000 };
+    if (o.freshTop10 !== undefined) t.bundle = { freshTop10Ratio: o.freshTop10 } as never;
+    return t;
+  }
+
+  it('"Seg": all-new-wallet top 10 is now a veto, and the rules no longer buy into 3:1 selling', async () => {
+    const { freshHolders } = await import('../src/safety/filters.js');
+    const { safetyCfg } = await import('./fixtures.js');
+    const { MomentumStrategy } = await import('../src/strategy/momentum.js');
+    const t = await snap({ liq: 35180, vol1h: 53951, buys: 1629, sells: 4635, chg5m: 7, chg1h: 51, ageMin: 610, freshTop10: 1 });
+    expect(freshHolders(t, safetyCfg)).toMatchObject({ pass: false, severity: 'hard' });
+    expect(freshHolders({ ...t, bundle: { freshTop10Ratio: 0.6 } as never }, safetyCfg)).toMatchObject({ pass: false, severity: 'soft' });
+    const s = new MomentumStrategy().score({ snapshot: t, verdict: { mint: 'x', safe: true, score: 85, results: [] } });
+    expect(s.conviction).toBeLessThanOrEqual(0.5);
+    expect(s.why).toMatch(/sellers dominate/);
+  });
+
+  it('"P": a 10-minute-old pool up 107% on 13x churned volume is skipped by the rules', async () => {
+    const { MomentumStrategy } = await import('../src/strategy/momentum.js');
+    const t = await snap({ liq: 13143, vol1h: 176842, buys: 2224, sells: 1941, chg5m: -2, chg1h: 107, ageMin: 10 });
+    const s = new MomentumStrategy().score({ snapshot: t, verdict: { mint: 'x', safe: true, score: 70, results: [] } });
+    expect(s.conviction).toBeLessThanOrEqual(0.5);
+    expect(s.why).toMatch(/fresh pump/);
+    expect(s.why).toMatch(/churned volume/);
+  });
+
+  it('a steady, older token with real two-sided flow still gets bought', async () => {
+    const { MomentumStrategy } = await import('../src/strategy/momentum.js');
+    const t = await snap({ liq: 60000, vol1h: 60000, buys: 900, sells: 600, chg5m: 2, chg1h: 30, ageMin: 180 });
+    expect(new MomentumStrategy().score({ snapshot: t, verdict: { mint: 'x', safe: true, score: 85, results: [] } }).conviction).toBeGreaterThan(0.5);
   });
 });

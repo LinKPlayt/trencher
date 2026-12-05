@@ -3,7 +3,7 @@
 An autonomous Solana meme-coin trading bot. It:
 - finds new tokens the moment they launch or graduate
 - runs them through layered rug-pull filters
-- lets a strategy (rule-based, or Claude) pick among the survivors
+- lets a strategy (fixed rules, or a model that learns from the bot's own results) pick among the survivors
 - manages each position with a stop loss, partial take-profits, a break-even stop, a trailing stop, and an exit when liquidity is pulled
 - journals everything, so you can measure whether it actually makes money before real SOL is at risk
 
@@ -50,15 +50,15 @@ The Worker serves a mobile-first web app you install to your Home Screen:
 2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
 3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
 
-What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and Claude AI as the decision maker, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and a self-learning decision maker, a free-plan usage meter, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
 
 ## How it works
 
 ```
  discover ─────► watchlist ──► screen (staged) ──► strategy ──► risk gate ──► on-chain ──► executor ──► positions
- PumpPortal WS    schedules     market + launch →   momentum-v0   kill/pause,   pre-buy      paper (quotes   exits: stop,
- RPC log decode   re-checks     RugCheck →          or Claude     loss limits,  mint check   + slippage)     TP ladder,
- DexScreener      w/ backoff    bundles/funding →   (AI)          sizing                     / live (Jupiter break-even,
+ PumpPortal WS    schedules     market + launch →   momentum-v1   kill/pause,   pre-buy      paper (quotes   exits: stop,
+ RPC log decode   re-checks     RugCheck →          or adaptive   loss limits,  mint check   + slippage)     TP ladder,
+ DexScreener      w/ backoff    bundles/funding →   (learns)      sizing                     / live (Jupiter break-even,
  rug feed                       Jupiter round-trip                                           swap, signed)   trailing, LP pull
                                          │                                                              │
                                          └──────────── journal: screenings, decisions, fills, shadow outcomes ─► report / dashboard
@@ -66,7 +66,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 
 1. **Discovery** happens in real time: pump.fun launches and graduations (PumpPortal, and on-chain log decoding on Node), DexScreener listings, and RugCheck's live rug feed. See [docs/DISCOVERY.md](docs/DISCOVERY.md).
 2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck plus an independent GoPlus security check, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
-3. **Strategy:** `momentum-v0` (rules) or `ai` (Claude, with structured output and a written rationale) chooses among filter survivors only. Neither can override a failed filter.
+3. **Strategy:** `momentum-v1` (rules) or `adaptive-v1` (a small model trained on what screened tokens did afterwards, with a written reason per decision) chooses among filter survivors only. Neither can override a failed filter.
 4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch.
 5. **On-chain pre-buy check:** reads the mint account directly from the chain right before the swap.
 6. **Executor:**
@@ -91,7 +91,7 @@ src/
   discovery/             real-time sources, dedupe hub, watchlist, creator registry, rug feed
   bundles/               early-trade tracker + block reconstruction, sniper registry, funding analysis
   safety/                filters (pure functions), staged screener, on-chain mint check
-  strategy/              Strategy interface, momentum-v0, AI (Claude)
+  strategy/              Strategy interface, momentum-v1, adaptive-v1 (self-learning)
   risk/                  RiskManager (gate, sizing, exit rules), market regime
   execution/             paper executor, live executor, signer, transaction parsing
   portfolio/             positions and fills in SQL

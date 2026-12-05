@@ -16,13 +16,14 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 ```
 
 - **Strategy** (`STRATEGY`) only sees tokens that passed every hard filter. It returns `buy` or `skip` with a conviction from 0 to 1 and a rationale. Every decision is journaled.
-  - `momentum` (`momentum-v0`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend, buy/sell balance, volume relative to liquidity, and socials. It buys at a conviction above 0.5.
-  - `ai`: Claude (`AI_MODEL`, structured output) reviews up to 8 candidates per call. It sees the same features the journal records, plus the bot's last 10 trade results.
-    - A buy needs `AI_MIN_CONVICTION`.
-    - Token names are treated as untrusted data.
-    - Mints the model invents are ignored.
-    - On any API error, refusal, or once `AI_MAX_CALLS_PER_HOUR` is used up, it falls back to `momentum` for that batch. The fallback is recorded in the decision's data.
-  - **Switching in the app:** Settings → Decision maker switches between the two at runtime when `ANTHROPIC_API_KEY` is set. The choice is stored in the database and overrides `STRATEGY` from then on. Filters and risk limits are the same either way.
+  - `momentum` (`momentum-v1`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend (only while buyers are still at least 45% of trades), buy pressure, and volume relative to liquidity. It subtracts for sellers dominating (under 40% buys), churned volume (over 8x liquidity in an hour) and a fresh pump (a pool under 30 minutes old already up 60%+). It buys at a conviction above 0.5.
+  - `adaptive` (`adaptive-v1`): learns from this bot's own results. Free: no external API, it runs inside the Worker.
+    - **Training data:** every finished shadow outcome (below), joined with the features recorded at its screening. Tokens that passed every filter count 3x, since those are what it judges.
+    - **Label (a "win"):** the first take-profit (+50%) was reached and the stop (-25%) was never touched, or the token was still up 15%+ an hour later without rugging.
+    - **Model:** an L2-regularised logistic regression over about 20 features (safety score, liquidity, volume/liquidity, buy pressure, price changes, holder concentration, insider and bundle shares, round-trip cost and others). It retrains every 30 minutes when there are new outcomes; the model is stored in the database.
+    - **Buying:** only candidates whose predicted win chance is in the top quarter of what usually passes the filters (and above the base win rate). Conviction, and so size, grows with the margin. The rationale names the features that drove the call.
+    - **Guard rails:** it needs `ADAPTIVE_MIN_SAMPLES` (60) finished outcomes and 8 wins, and its accuracy (AUC) on the newest 25% of tokens, after training on the older 75%, must be at least 0.55. Until then the rules decide, and the decision says so.
+  - **Switching in the app:** Settings → Decision maker switches between the two at runtime and shows the model's progress, accuracy and what it has learned matters. The choice is stored in the database and overrides `STRATEGY` from then on. Filters and risk limits are the same either way.
 - **Risk gate** refuses new entries in these cases:
   - the kill switch is engaged, or entries are paused
   - `MAX_OPEN_POSITIONS` is reached
@@ -114,4 +115,4 @@ Paper fills use real Jupiter quotes, minus `PAPER_EXTRA_SLIPPAGE_PCT` (1.5% by d
 2. `npm run report`: look at filter quality first. Loosen filters that reject many tokens that rarely rug but often go 2x. Tighten if passed tokens rug at more than about 10%.
 3. Look at exits by reason. If most losses come from `stale` or `max hold`, entries are weak. If winners get stopped out at break-even and then run, widen the trailing stop or raise the first take-profit.
 4. Change **one thing at a time** and give it several days. Results from a few trades are noise.
-5. To compare `momentum` with `ai`, run them over the same period. Each decision is journaled with its strategy name.
+5. To compare `momentum` with `adaptive`, run them over the same period. Each decision is journaled with its strategy name.

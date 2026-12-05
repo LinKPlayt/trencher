@@ -28,7 +28,7 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Alerts for trades, rug exits, write-offs, failed emergency sells, and the entry gate closing or reopening (Discord, Slack, Telegram)
 
 ## Phase 4: Strategy, exits, AI ✅
-- [x] `AiStrategy` (Claude, structured output, with a rationale for each decision). It sees only filter survivors; the risk manager still decides; it falls back to momentum on any failure
+- [x] A pluggable strategy layer that sees only filter survivors; the risk manager still decides (an early Claude-based strategy was later replaced by the free self-learning one, Phase 10)
 - [x] Laddered take-profits, break-even stop, trailing stop, stale (momentum-decay) exit, max hold
 - [x] Conviction-scaled sizing, exposure cap, entries per day, losing-streak cooldown
 - [x] Report: profit factor, results by exit reason, drawdown, PnL without the best trade, per-filter rug precision and missed-winner cost, and the **go-live checklist**
@@ -60,10 +60,17 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] In-app banner when the RPC refuses requests
 
 ## Phase 9: Transparency and control ✅
-- [x] Switch between the scoring rules and Claude from the app, remembered across restarts
+- [x] Switch the decision maker from the app, remembered across restarts
 - [x] Activity → Scanned: every recent token with the stage it stopped at and the reason in words (schema v5)
 - [x] Filter stats count unique tokens rather than repeat checks
 - [x] GoPlus no longer vetoes tokens whose Token-2022 transfer-fee entry is 0%
+
+## Phase 10: Free forever ✅
+- [x] Self-learning decision maker trained on the bot's own shadow outcomes (logistic regression, held-out accuracy check, rules until ready); the paid Claude option is removed
+- [x] Fits the Cloudflare Workers Free plan: a per-run budget under 50 outbound requests, lean storage under 100k rows written a day, usage meter in the app and a warning when on pace to pass a limit
+- [x] Fixed a race where a rug-alert sell during a position's valuation crashed that valuation
+- [x] Export closed trades as CSV from the app
+- [x] Rules `momentum-v1`: no momentum credit while sellers dominate; penalties for churned volume and fresh post-graduation pumps. Nearly all-new-wallet top 10 is now a veto (from paper trades that passed every filter and rugged)
 
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation

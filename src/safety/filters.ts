@@ -208,10 +208,16 @@ export const fundingData: Filter = (t) => {
   return hard('funding_data', ok, `${b.walletsAnalyzed}/${b.walletsRequested} wallet lookups succeeded${ok ? '' : ' - retry later'}`);
 };
 
-export const freshHolders: Filter = (t) => {
+/**
+ * Brand-new wallets in the top 10. Half is a warning; nearly all of them (default over 80%) is the
+ * signature of a sybil distribution waiting to dump, and vetoes the trade.
+ */
+export const freshHolders: Filter = (t, c) => {
   const b = t.bundle;
   if (!b) return soft('fresh_holders', true, 'n/a');
-  return soft('fresh_holders', b.freshTop10Ratio <= 0.5, `${Math.round(b.freshTop10Ratio * 100)}% of top-10 holders are fresh wallets`);
+  const why = `${Math.round(b.freshTop10Ratio * 100)}% of top-10 holders are fresh wallets`;
+  if (b.freshTop10Ratio > c.maxFreshTop10) return hard('fresh_holders', false, `${why} (max ${Math.round(c.maxFreshTop10 * 100)}%)`);
+  return soft('fresh_holders', b.freshTop10Ratio <= 0.5, why);
 };
 
 /** Filters needing bundle analysis (RugCheck holders + RPC funding lookups). */

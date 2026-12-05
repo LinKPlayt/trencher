@@ -23,7 +23,6 @@ enabled = true
 # Non-secret settings. Secrets (never put them here) are set with `wrangler secret put`:
 #   DASHBOARD_TOKEN    required, 16+ random chars: protects the API and controls
 #   RPC_URL            recommended: a private RPC (the URL usually contains an API key)
-#   ANTHROPIC_API_KEY  only for STRATEGY=ai
 #   WALLET_SECRET_KEY  only for TRADING_MODE=live (base58 or JSON array)
 #   LIVE_TRADING_ACK   only for TRADING_MODE=live
 #   SEND_RPC_URL       optional: separate (staked / Jito) RPC for sending transactions
@@ -33,6 +32,9 @@ enabled = true
 [vars]
 TRADING_MODE = "paper"
 STRATEGY = "momentum"
+# "free" keeps every engine run under the Workers Free plan's 50 outbound requests and trims database
+# writes to fit its 100k rows/day. Set "paid" on Workers Paid for more screenings per run.
+CLOUDFLARE_PLAN = "free"
 # The raw pump.fun log stream ("chain") is too heavy for a Durable Object; early trades are rebuilt from blocks instead.
 DISCOVERY_SOURCES = "pumpportal,dexscreener"
 EARLY_FROM_BLOCKS = "true"

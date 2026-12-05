@@ -304,11 +304,12 @@
     <section id="tab-insights" class="tab" hidden>
       <div class="card"><h2>Go-live checklist <span id="readyPill" class="right"></span></h2><div id="checklist"></div>
         <p class="muted" style="font-size: 13px; margin: 10px 0 0">From the last 30 days. Don't fund a live wallet until every row passes, then start small.</p></div>
-      <div class="card"><h2>Performance · 30 days</h2><div id="perf"></div></div>
+      <div class="card"><h2>Performance · 30 days <span class="right"><button class="btn" id="exportCsv" style="min-height: 30px; padding: 0 10px; font-size: 13px">Export CSV</button></span></h2><div id="perf"></div></div>
       <div class="card"><h2>Exits by reason</h2><div id="exits"></div></div>
       <div class="card"><h2>Shadow outcomes</h2><p class="muted" style="font-size: 13px; margin: -4px 0 8px">What every screened token did afterwards, traded or not.</p><div id="shadow"></div></div>
       <div class="card"><h2>Filter quality</h2><p class="muted" style="font-size: 13px; margin: -4px 0 8px">Of the tokens each filter rejected: share that later rugged (good) vs. went 2x anyway (missed).</p><div id="filters" style="overflow-x: auto"></div></div>
       <div class="card"><h2>Discovery</h2><div id="sources"></div></div>
+      <div class="card" id="usageCard"><h2>Cloudflare usage <span id="usagePlan" class="right muted"></span></h2><div id="usage"></div></div>
     </section>
 
     <section id="tab-settings" class="tab" hidden>
@@ -804,6 +805,7 @@
       el('thead', null, el('tr', null, el('th', null, 'Filter'), el('th', { class: 'r' }, 'Rejected'), el('th', { class: 'r' }, 'Rugged'), el('th', { class: 'r' }, 'Missed 2x'))),
       el('tbody', null, ...r.filters.map((f) => el('tr', null, el('td', null, f.id.replace(/_/g, ' ')), el('td', { class: 'r' }, String(f.rejected)), el('td', { class: 'r' }, pct(f.rugRatePct)), el('td', { class: 'r' }, pct(f.missedWinnersPct))))))
       : el('div', { class: 'empty' }, 'No rejections tracked yet.'));
+    renderUsage();
     const ds = data.discovery;
     const rows = Object.entries(ds.sources).map(([k, v]) => [k, v.connected, v.events]);
     if (ds.rugFeed) rows.push(['rug feed', ds.rugFeed.connected, ds.rugFeed.events]);
@@ -812,6 +814,46 @@
       el('td', null, up ? 'connected' : 'down'), el('td', { class: 'r' }, n + ' events'))))),
       el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, 'Launches ' + ds.launches + ' · graduations ' + ds.graduations + ' · watchlist ' + ds.watchlist.total + ' · known rugs ' + ds.rugsKnown));
   }
+
+  function renderUsage() {
+    const u = data.usage;
+    $('usageCard').hidden = !u;
+    if (!u) return;
+    $('usagePlan').textContent = u.plan === 'free' ? 'Free plan' : 'Paid plan';
+    const p = u.projected, t = u.today;
+    const meter = (label, used, limit, note) => {
+      const f = used / limit, cls = f > 0.85 ? 'bad' : f > 0.6 ? 'warn' : 'good';
+      return el('div', { class: 'setting' },
+        el('div', { class: 'spread' }, el('span', null, label), el('span', { class: 'num ' + cls }, compact(used) + ' / ' + compact(limit))),
+        el('div', { class: 'bar' }, el('i', { style: 'width: ' + Math.min(100, f * 100).toFixed(0) + '%; background: var(--' + cls + ')' })),
+        note ? el('div', { class: 'sub' }, note) : null);
+    };
+    const kids = [];
+    if (u.plan === 'free') {
+      kids.push(meter('Busiest run: outbound requests', t.maxPerRun, u.limits.subrequestsPerRun, 'The bot keeps each run under ' + u.budgetPerRun + '. About ' + u.requestsPerScreening + ' per token checked.' + (t.budgetStops ? ' ' + t.budgetStops + ' runs today left tokens for the next run.' : '')));
+      if (p) {
+        kids.push(meter('Database writes / day', p.rowsWritten, u.limits.rowsWrittenPerDay, 'Projected from today so far.'),
+          meter('Requests / day', p.requests, u.limits.requestsPerDay),
+          meter('Database reads / day', p.rowsRead, u.limits.rowsReadPerDay));
+      } else kids.push(el('div', { class: 'sub' }, 'Daily projections appear after 10 minutes of running.'));
+    } else {
+      kids.push(el('div', { class: 'sub' }, 'Today: ' + compact(t.subrequests) + ' outbound requests, ' + compact(t.rowsWritten) + ' database writes, busiest run ' + t.maxPerRun + ' requests.'));
+    }
+    $('usage').replaceChildren(...kids);
+  }
+  const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n));
+
+  $('exportCsv').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/trades.csv', { headers: { authorization: 'Bearer ' + token } });
+      if (!res.ok) throw new Error('Export failed (' + res.status + ')');
+      const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'trencher-trades.csv';
+      const file = new File([await res.blob()], name, { type: 'text/csv' });
+      // iPhone: the share sheet (Save to Files, Mail, AirDrop). Elsewhere: a normal download.
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
+      else { const a = el('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove(); }
+    } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
+  });
 
   // ---------- settings ----------
   async function loadSettings() {

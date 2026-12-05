@@ -88,7 +88,6 @@ npx wrangler secret put RPC_URL
 npx wrangler secret put ALERT_WEBHOOK_URL     # Discord or Slack incoming webhook
 npx wrangler secret put TELEGRAM_BOT_TOKEN    # plus TELEGRAM_CHAT_ID
 npx wrangler secret put TELEGRAM_CHAT_ID
-npx wrangler secret put ANTHROPIC_API_KEY     # optional: lets you switch to Claude in Settings → Decision maker
 npx wrangler secret put JUPITER_API_KEY
 ```
 
@@ -127,8 +126,8 @@ The Home Screen icon shows a badge with the number of unread alerts; it clears w
 - **Home:** equity in SOL and USD, PnL today, 30 days and since start; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
 - **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
 - **Activity:** closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
-- **Insights:** the go-live checklist, performance, exits by reason, shadow outcomes, filter quality and discovery source health.
-- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules or Claude AI), and risk settings.
+- **Insights:** the go-live checklist, performance (with **Export CSV** of every closed trade), exits by reason, shadow outcomes, filter quality, discovery source health, and **Cloudflare usage** against the Free plan's limits.
+- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, and risk settings.
 
 Pull down to refresh. The app follows the phone's light or dark mode. With no connection it opens with the last data it saw, and says how old it is.
 
@@ -171,7 +170,9 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | GET | `/api/trades?limit=` | closed trades |
 | GET | `/api/report?days=` | performance, shadow outcomes, filter quality, go-live checklist |
 | GET | `/api/decisions?limit=`, `/api/screenings?limit=` | journal rows; screenings include `reason`, the hard failures in words |
-| GET / POST | `/api/strategy` | the active decision maker and whether Claude is available; `{"kind":"ai"}` or `{"kind":"momentum"}` to switch (remembered across restarts) |
+| GET / POST | `/api/strategy` | the active decision maker and the self-learning model's status; `{"kind":"adaptive"}` or `{"kind":"momentum"}` to switch (remembered across restarts) |
+| GET | `/api/trades.csv` | every closed trade as CSV (UTC times, SOL amounts); the app's Insights → Export CSV opens the share sheet |
+| GET | `/api/usage` | Cloudflare usage today: outbound requests per run, rows read and written, requests, projected to a full day, and the biggest writers |
 | GET | `/api/logs?limit=` | recent log lines (in memory) |
 | POST | `/api/control` | `{"action":"pause"\|"resume"\|"kill"\|"reset"}` or `{"action":"sell","mint":"..."}` |
 | POST | `/api/ensure` | start the engine and arm the alarm |
@@ -218,13 +219,33 @@ Paper and live positions are kept in separate books; switching modes never mixes
 - The `workers.dev` URL is public. Everything except the static page is behind the token, compared in constant time. For more protection, put [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in front of the Worker.
 - The dashboard stores the token in the browser's localStorage. Use **Sign out** on shared machines.
 - Worker secrets can't be read back, but anyone who can deploy to your Cloudflare account could deploy code that uses them. Protect the account with 2FA, and keep only trading money in the bot wallet.
-- Token names and symbols come from anonymous creators. The dashboard renders all text as text, never as HTML, and the AI prompt treats names as untrusted data.
+- Token names and symbols come from anonymous creators. The dashboard renders all text as text, never as HTML.
 
-## Costs
+## Costs: everything runs on free tiers
 
-- **Cloudflare:** one Durable Object kept awake around the clock (its outbound WebSockets hold it in memory), plus about 5,800 alarm runs a day at a 15-second loop. That may fit the Workers Free plan for paper trading, but Workers Paid (from $5/month) gives headroom and is recommended for live trading. Check Cloudflare's current Durable Objects pricing; `LOOP_INTERVAL_SECONDS` is the main lever.
-- **Solana RPC:** each screened candidate costs RPC calls (wallet histories, early blocks), plus one call per buy for the on-chain check. A private RPC's free tier is often enough for paper trading; raise `RPC_MAX_RPS` to match your plan.
-- **Claude (only while Claude is the decision maker):** at most `AI_MAX_CALLS_PER_HOUR` calls an hour (30 by default), and only when candidates pass every filter, which is usually far fewer. The system prompt is cached. See Anthropic's pricing page for current per-token rates.
+Every service the bot uses is free, and none needs an account or API key:
+
+| Service | Used for | Cost |
+|---|---|---|
+| Cloudflare Workers + Durable Objects | runs the bot, its database and the app | Workers Free plan (see below) |
+| PumpPortal, DexScreener | discovery and market data | free, keyless |
+| RugCheck, GoPlus | security checks and the live rug feed | free, keyless |
+| Jupiter (`lite-api.jup.ag`) | quotes, sell tests, SOL price, live swaps | free, keyless |
+| PublicNode Solana RPC | on-chain checks | free, keyless (a free Helius key is optional and faster) |
+| Web Push | iPhone notifications | free (keys generated by the bot) |
+| Decision maker | rules or the self-learning model | free: both run inside the Worker |
+
+### Fitting the Workers Free plan
+
+The Free plan has hard daily limits; going over makes that kind of operation fail until 00:00 UTC. With `CLOUDFLARE_PLAN = "free"` (the default) the bot stays inside them:
+
+- **50 outbound requests per run.** Each engine run keeps a budget of 40. Open positions are managed first; new tokens are only screened while enough budget is left (the bot learns how many requests a screening costs, about 7 to 15), and the rest wait for the next run 15 seconds later.
+- **100,000 database rows written per day.** Tokens still on the bonding curve, and rugs of tokens the bot never saw, are kept in memory instead of the database. Measured in local runs: about 35,000 rows a day (it was about 170,000 before these changes).
+- **100,000 requests per day.** About 5,800 alarm runs a day at the 15-second loop, plus app requests.
+- **5 million rows read per day.** Measured at about 160,000.
+- **13,000 GB-seconds of Durable Object time per day.** The bot's open WebSockets keep its Durable Object in memory around the clock: about 11,000 GB-s a day, inside the limit but without much headroom.
+
+Insights → **Cloudflare usage** shows today's numbers and projects them to a full day. On the Free plan, the bot sends one notification a day if it is on pace to pass a limit. The levers are `LOOP_INTERVAL_SECONDS` (a slower loop) and `MAX_SCREENS_PER_TICK`. On Workers Paid (from $5/month) set `CLOUDFLARE_PLAN = "paid"` for a 900-request budget per run and full storage.
 
 ## Running on a server instead
 

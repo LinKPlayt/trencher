@@ -85,6 +85,8 @@ const schema = z.object({
   BUNDLE_ANALYSIS: bool(true),
   MAX_BUNDLE_PCT: num(10),
   MAX_INSIDER_HOLDING_PCT: num(15),
+  /** Share of top-10 holders that are brand-new wallets above which a token is refused (0-1). Over 50% is a warning. */
+  MAX_FRESH_TOP10: z.coerce.number().min(0.5).max(1).default(0.8),
   MAX_CLUSTER_PCT: num(10),
   MAX_DEV_LINKED_PCT: num(5),
   FRESH_WALLET_TXS: num(50),
@@ -226,6 +228,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       maxBundlePct: p.MAX_BUNDLE_PCT,
       maxInsiderHoldingPct: p.MAX_INSIDER_HOLDING_PCT,
       maxClusterPct: p.MAX_CLUSTER_PCT,
+      maxFreshTop10: p.MAX_FRESH_TOP10,
       maxDevLinkedPct: p.MAX_DEV_LINKED_PCT,
       minMinutesToGraduate: p.MIN_MINUTES_TO_GRADUATE,
       maxDevBuySol: p.MAX_DEV_BUY_SOL,

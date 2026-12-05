@@ -12,6 +12,16 @@ import { cfWebSocketFactory } from './websocket.js';
 
 const LOG_BUFFER = 400;
 const rangeMs = (r: string) => ({ '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, all: 3650 * 86_400_000 })[r] ?? 86_400_000;
+const csvCell = (v: unknown) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+/** Closed trades as CSV (for records and taxes). Times are UTC ISO-8601; amounts in SOL. */
+const csv = (trades: { openedAt: number; closedAt: number; symbol: string; mint: string; costSol: number; proceedsSol: number; pnlSol: number; pnlPct: number; reason: string; strategy?: string }[], mode: string) => {
+  const head = ['opened_utc', 'closed_utc', 'symbol', 'mint', 'cost_sol', 'proceeds_sol', 'pnl_sol', 'pnl_pct', 'exit_reason', 'strategy', 'mode'];
+  const rows = [...trades].reverse().map((t) => [new Date(t.openedAt).toISOString(), new Date(t.closedAt).toISOString(), t.symbol, t.mint,
+    t.costSol.toFixed(6), t.proceedsSol.toFixed(6), t.pnlSol.toFixed(6), t.pnlPct.toFixed(2), t.reason, t.strategy ?? '', mode]);
+  return new Response([head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n', {
+    headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="trencher-trades-${mode}.csv"`, 'cache-control': 'no-store' },
+  });
+};
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)), {
     status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
@@ -95,6 +105,25 @@ export class TraderAgent {
     this.usageSavedAt = Date.now();
     const s = this.usage.snapshot();
     try { new KeyValue(this.sql).set('usage', { today: s.today, previous: s.previous }); } catch { /* best effort */ }
+    this.warnIfNearFreeLimits();
+  }
+
+  /** On the Free plan, one push a day if today's pace would run past a daily limit (operations then fail until 00:00 UTC). */
+  private warnIfNearFreeLimits() {
+    const app = this.app;
+    const p = this.usage.projected();
+    if (!app || !p || app.config.engine.cloudflarePlan !== 'free') return;
+    const over: string[] = [];
+    if (p.rowsWritten > FREE_LIMITS.rowsWrittenPerDay * 0.85) over.push(`database writes (~${Math.round(p.rowsWritten / 1000)}k of 100k)`);
+    if (p.requests > FREE_LIMITS.requestsPerDay * 0.85) over.push(`requests (~${Math.round(p.requests / 1000)}k of 100k)`);
+    if (p.rowsRead > FREE_LIMITS.rowsReadPerDay * 0.85) over.push(`database reads (~${(p.rowsRead / 1e6).toFixed(1)}M of 5M)`);
+    if (over.length === 0) return;
+    const kv = new KeyValue(this.sql);
+    const day = this.usage.snapshot().today.day;
+    if (kv.get<string>('usage.warnedDay') === day) return;
+    kv.set('usage.warnedDay', day);
+    log.warn('on pace to exceed a Cloudflare Free plan limit', { over });
+    app.alerter.send('warn', `Cloudflare Free plan: on pace to run past today's ${over.join(' and ')}. Raise LOOP_INTERVAL_SECONDS or lower MAX_SCREENS_PER_TICK; Workers Paid removes the limit.`);
   }
 
   private usageInfo(app: App) {
@@ -188,6 +217,7 @@ export class TraderAgent {
         case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, reason FROM screenings ORDER BY at DESC LIMIT ?', limit));
         case '/strategy': return json(this.strategyInfo(app));
         case '/usage': return json(this.usageInfo(app));
+        case '/trades.csv': return csv(app.portfolio.closedTrades(10_000), app.config.mode);
         case '/logs': return json(this.logs.slice(-limit));
         case '/overview': return json(this.overview(app, url.searchParams.get('range') ?? '24h'));
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));

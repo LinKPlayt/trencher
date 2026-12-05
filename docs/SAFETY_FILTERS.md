@@ -55,7 +55,7 @@ See [DISCOVERY.md](DISCOVERY.md) for how launch data is collected.
 | `insider_holdings` | hard | Dev + creation-block bundle + sniper wallets still hold too much. | ≤ 15% |
 | `funding_cluster` | hard | Fresh or early wallets sharing one funder hold too much, or dev-funded wallets do. | ≤ 10% / ≤ 5% |
 | `bundle_launch` | soft | Large creation-block bundle, or multi-wallet buy transactions at launch. | ≤ 10% |
-| `fresh_holders` | soft | Most top-10 holders are brand-new wallets. | ≤ 50% |
+| `fresh_holders` | soft / hard | Most top-10 holders are brand-new wallets: a warning over 50%, a veto over `MAX_FRESH_TOP10` (80%), the signature of a sybil distribution waiting to dump. | ≤ 50% |
 
 See [BUNDLES.md](BUNDLES.md).
 
