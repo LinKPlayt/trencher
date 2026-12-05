@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_RPC_FALLBACKS } from './data/rpc.js';
 
 /**
  * Configuration from a plain env object: process.env on Node (see src/node/env.ts),
@@ -13,7 +14,10 @@ export const LIVE_ACK_PHRASE = 'I_UNDERSTAND_THIS_TRADES_REAL_MONEY';
 
 const schema = z.object({
   TRADING_MODE: z.enum(['paper', 'live']).default('paper'),
-  RPC_URL: z.string().url().default('https://api.mainnet-beta.solana.com'),
+  /** Primary Solana RPC. A private one (Helius, Triton, QuickNode) is best; the default is free and keyless. */
+  RPC_URL: z.string().url().default('https://solana-rpc.publicnode.com'),
+  /** Comma-separated endpoints tried, in order, when the primary blocks us, rate-limits or is down. Empty = none. */
+  RPC_FALLBACK_URLS: z.string().default(DEFAULT_RPC_FALLBACKS.join(',')),
   /** Optional separate RPC for sending transactions (e.g. a staked / Jito-enabled endpoint). */
   SEND_RPC_URL: z.string().url().optional(),
   WALLET_KEYPAIR_PATH: z.string().optional(),
@@ -161,6 +165,8 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
   return {
     mode: p.TRADING_MODE,
     rpcUrl: p.RPC_URL,
+    /** Primary first, then fallbacks (deduplicated). */
+    rpcUrls: [...new Set([p.RPC_URL, ...p.RPC_FALLBACK_URLS.split(',').map((x) => x.trim()).filter(Boolean)])],
     sendRpcUrl: p.SEND_RPC_URL ?? p.RPC_URL,
     wallet: {
       keypairPath: p.WALLET_KEYPAIR_PATH,

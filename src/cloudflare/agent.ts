@@ -108,7 +108,7 @@ export class TraderAgent {
       report: buildReport(this.sql, app.config.mode, Date.now(), 30 * 86_400_000),
       equity: app.history.equity(app.config.mode, rangeMs(range)),
       discovery: app.discovery.hub.stats(),
-      rpc: { calls: app.discovery.rpc.calls, rateLimited: app.discovery.rpc.rateLimited },
+      rpc: app.discovery.rpc.health(),
       push: { subscriptions: app.push.count },
       startingSol: app.config.wallet.paperStartingSol,
     };
@@ -129,7 +129,7 @@ export class TraderAgent {
           const hub = app.discovery.hub.stats();
           return json({
             engine: app.engine.status(), discovery: hub, started: this.started, alarmAt: await this.ctx.storage.getAlarm(),
-            rpc: { calls: app.discovery.rpc.calls, rateLimited: app.discovery.rpc.rateLimited },
+            rpc: app.discovery.rpc.health(),
             earlyBlocks: app.discovery.earlyBlocks ? { rebuilt: app.discovery.earlyBlocks.rebuilt, failed: app.discovery.earlyBlocks.failed } : undefined,
             config: {
               mode: app.config.mode, strategy: app.strategy.name, sources: app.config.discovery.sources,

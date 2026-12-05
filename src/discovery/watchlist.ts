@@ -104,28 +104,41 @@ export class Watchlist {
     if (entry.platform === 'dexscreener' && e.platform !== 'dexscreener') entry.platform = e.platform;
     if (entry.state === 'dropped') return { entry, isNew };
 
+    // Only the FIRST sighting of each kind schedules a check. Repeats (a second source, a poller that
+    // forgot what it saw after a restart) must not reset the backoff, or the same token gets re-screened
+    // every tick, burning API rate limits and duplicating journal rows.
     switch (e.kind) {
-      case 'launch':
+      case 'launch': {
+        const first = entry.launchedAt === undefined;
         entry.launchedAt ??= at;
         entry.createSignature ??= e.signature;
         entry.createSlot ??= e.slot;
-        if (this.o.entryOnBondingCurve) this.queue(entry, at + this.o.minAgeMs);
+        if (first && this.o.entryOnBondingCurve) this.queue(entry, at + this.o.minAgeMs);
         break;
-      case 'graduation':
+      }
+      case 'graduation': {
+        const first = entry.graduatedAt === undefined;
         entry.graduatedAt ??= at;
         // The AMM pool is brand new: wait out the post-migration dump before the first check.
-        this.queue(entry, entry.graduatedAt + this.o.minAgeMs);
+        if (first) this.queue(entry, entry.graduatedAt + this.o.minAgeMs);
         break;
-      case 'listing':
+      }
+      case 'listing': {
+        const first = entry.listedAt === undefined;
         entry.listedAt ??= at;
-        this.queue(entry, e.detectedAt);
+        if (first) this.queue(entry, e.detectedAt);
         break;
+      }
     }
     return { entry, isNew };
   }
 
   private queue(entry: WatchEntry, at: number) {
-    if (entry.state === 'queued') { entry.nextCheckAt = Math.min(entry.nextCheckAt, at); return; }
+    if (entry.state === 'queued') {
+      // Before its first check, a new sighting may bring the check forward; after that, the backoff stands.
+      if (entry.checks === 0) entry.nextCheckAt = Math.min(entry.nextCheckAt, at);
+      return;
+    }
     entry.state = 'queued';
     entry.nextCheckAt = at;
   }

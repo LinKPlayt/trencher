@@ -75,8 +75,8 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     const secret = opts.secretKey ?? config.wallet.secretKey;
     if (!secret) throw new Error('TRADING_MODE=live requires a wallet secret (WALLET_SECRET_KEY or WALLET_KEYPAIR_PATH)');
     const signer = await Signer.fromSecret(secret);
-    const sendRpc = config.sendRpcUrl !== config.rpcUrl ? new SolanaRpc(config.sendRpcUrl, 10) : undefined;
-    live = new LiveExecutor(jup, new SolanaRpc(config.rpcUrl, 10), signer, {
+    const sendRpc = config.sendRpcUrl !== config.rpcUrl ? new SolanaRpc([config.sendRpcUrl, ...config.rpcUrls], 10) : undefined;
+    live = new LiveExecutor(jup, new SolanaRpc(config.rpcUrls, 10), signer, {
       maxTradeSol: config.live.maxTradeSol,
       maxDailySpendSol: config.live.maxDailySpendSol,
       priorityFeeMaxLamports: config.live.priorityFeeMaxLamports,

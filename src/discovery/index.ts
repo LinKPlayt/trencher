@@ -70,7 +70,7 @@ export function createDiscovery(cfg: Config, db: Sql): Discovery {
     log.info(`chain source disabled: early trades ${cfg.bundles.earlyFromBlocks ? 'rebuilt from blocks for candidates only' : 'not tracked'}`);
   }
 
-  const rpc = new SolanaRpc(cfg.rpcUrl, cfg.bundles.rpcMaxRps);
+  const rpc = new SolanaRpc(cfg.rpcUrls, cfg.bundles.rpcMaxRps);
   const bundles = cfg.bundles.enabled
     ? new BundleAnalyzer(new WalletIntel(rpc, db), snipers, cfg.bundles.freshWalletTxs)
     : undefined;

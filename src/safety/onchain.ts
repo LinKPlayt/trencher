@@ -1,7 +1,5 @@
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from '../constants.js';
 import type { SolanaRpc } from '../data/rpc.js';
-
-const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EnTJfdTJqVLkUj7ihoN1';
 
 export interface MintCheck {
   /** Reasons the buy must not happen; empty = OK. */

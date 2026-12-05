@@ -81,7 +81,7 @@ Secrets never go in `wrangler.toml`. In the Cloudflare dashboard, add them under
 openssl rand -hex 24          # copy the output, then:
 npx wrangler secret put DASHBOARD_TOKEN
 
-# Strongly recommended
+# Recommended: a private Solana RPC (a free Helius key works). Without it the bot uses PublicNode's free endpoint.
 npx wrangler secret put RPC_URL
 
 # Optional
@@ -93,6 +93,12 @@ npx wrangler secret put JUPITER_API_KEY
 ```
 
 Until `DASHBOARD_TOKEN` is set, the API refuses every request (it fails closed), and the dashboard shows the setup steps. Placeholder values such as `CHANGE_ME` are rejected.
+
+### About the Solana RPC
+
+The bot needs a Solana RPC for its on-chain checks (wallet funding analysis and the mint check before every buy). **Solana's own public endpoint (`api.mainnet-beta.solana.com`) blocks Cloudflare Workers** with `403 Your IP or provider is blocked`. That is why the default is PublicNode's free endpoint, with Solana's as a fallback for Node. The client fails over automatically between `RPC_URL` and `RPC_FALLBACK_URLS` when one blocks, rate-limits or goes down. If every endpoint is refusing requests, the app shows a red banner: the checks that need RPC fail closed, so the bot will not buy until it is fixed.
+
+For steadier results, create a free Helius account, copy your mainnet RPC URL (it contains your key), and set it as the `RPC_URL` secret. PublicNode stays as the fallback.
 
 ## 4. Open the app
 

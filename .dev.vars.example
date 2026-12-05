@@ -6,5 +6,6 @@
 # The placeholder below is deliberately too short, so the API stays locked until you change it.
 DASHBOARD_TOKEN=CHANGE_ME
 
-# Solana RPC. The public endpoint works for a first try; a private one (Helius, Triton, QuickNode) is strongly recommended.
-RPC_URL=https://api.mainnet-beta.solana.com
+# Solana RPC. Optional: without it the bot uses PublicNode's free endpoint (Solana's own public RPC blocks
+# Cloudflare Workers). A private one (a free Helius key works) is faster and more reliable.
+RPC_URL=https://solana-rpc.publicnode.com

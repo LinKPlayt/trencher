@@ -53,6 +53,12 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] SOL trend restored from stored snapshots after a restart, so the regime gate isn't blind
 - [x] Daily recap notification; Home Screen badge; offline start from cached data
 
+## Phase 8: Production fixes ✅
+- [x] RPC failover across endpoints; a Workers-friendly free default (Solana's public RPC blocks Cloudflare, which silently failed every funding check and every pre-buy check)
+- [x] Correct Token-2022 program ID in the pre-buy check (new pump.fun tokens are Token-2022 and were all refused)
+- [x] Repeat sightings no longer reset a token's re-check backoff
+- [x] In-app banner when the RPC refuses requests
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

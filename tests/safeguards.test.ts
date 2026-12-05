@@ -13,13 +13,14 @@ import { buildReport } from '../src/journal/report.js';
 import { Portfolio } from '../src/portfolio/portfolio.js';
 import { RiskManager } from '../src/risk/riskManager.js';
 import { evaluateMint } from '../src/safety/onchain.js';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from '../src/constants.js';
 import type { ScreenResult } from '../src/safety/screener.js';
 import { openDb } from '../src/store/db.js';
 import type { Strategy } from '../src/strategy/strategy.js';
 import { goodToken } from './fixtures.js';
 
-const SPL = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const T22 = 'TokenzQdBNbLqP5VEhdkAS6EnTJfdTJqVLkUj7ihoN1';
+const SPL = TOKEN_PROGRAM;
+const T22 = TOKEN_2022_PROGRAM;
 const mintAcct = (owner: string, info: Record<string, unknown>) => ({ owner, data: { parsed: { type: 'mint', info: { mintAuthority: null, freezeAuthority: null, ...info } } } });
 
 describe('on-chain pre-buy mint check', () => {

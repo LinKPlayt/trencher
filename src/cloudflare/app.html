@@ -550,7 +550,8 @@
     else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + e.gate.reason]);
     if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
     if (e.stuckTicks > 0) b.push(['info', 'The engine recovered from ' + e.stuckTicks + ' hung tick' + (e.stuckTicks > 1 ? 's' : '') + ' (a data source stopped answering).']);
-    if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC_URL makes the rug checks more complete.']);
+    if (d.rpc && d.rpc.calls > 20 && d.rpc.errors / d.rpc.calls > 0.3) b.push(['bad', 'The Solana RPC is refusing requests (' + (d.rpc.lastError || 'errors') + '). Rug checks that need it fail closed, so the bot cannot buy. Set a private RPC_URL secret (a free Helius key works).']);
+    else if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC_URL makes the rug checks faster and more complete.']);
     $('banners').replaceChildren(...b.map(([k, msg]) => el('div', { class: 'banner ' + k }, msg)));
     $('banners').hidden = b.length === 0;
 

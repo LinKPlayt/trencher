@@ -36,7 +36,7 @@ State is kept in `data/trencher.db` (SQLite): the watchlist, creator history, kn
 
 There are three ways to deploy:
 
-- **One click:** use the button above. Cloudflare copies the repo to your GitHub account, creates the Worker and its Durable Object, and asks for two secrets: `DASHBOARD_TOKEN` (16+ random characters) and `RPC_URL`.
+- **One click:** use the button above. Cloudflare copies the repo to your GitHub account, creates the Worker and its Durable Object, and asks for two secrets: `DASHBOARD_TOKEN` (16+ random characters) and `RPC_URL` (enter `https://solana-rpc.publicnode.com` to start, or a private RPC; Solana's own public RPC blocks Cloudflare).
 - **From GitHub (Workers Builds):** connect this repo to a **Worker**, not a Pages project. Every push to `main` then deploys automatically. See [docs/DEPLOY.md](docs/DEPLOY.md#option-a-deploy-from-github-workers-builds) for the exact settings.
 - **From your terminal:** `npx wrangler login && npm run cf:deploy`, then `npx wrangler secret put DASHBOARD_TOKEN`.
 
