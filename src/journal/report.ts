@@ -147,7 +147,9 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
     };
   }).sort((a, b) => b.rejected - a.rejected);
 
-  const s24 = sql.get<{ total: number; passed: number | null }>('SELECT COUNT(*) AS total, SUM(safe) AS passed FROM screenings WHERE at >= ?', now - 24 * 3_600_000);
+  // Unique tokens: a token re-checked five times is still one token screened.
+  const s24 = sql.get<{ total: number; passed: number | null }>(
+    'SELECT COUNT(DISTINCT mint) AS total, COUNT(DISTINCT CASE WHEN safe = 1 THEN mint END) AS passed FROM screenings WHERE at >= ?', now - 24 * 3_600_000);
 
   const trades: TradeStats = {
     closed: closed.length,

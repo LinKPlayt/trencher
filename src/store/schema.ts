@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -199,5 +199,9 @@ export const MIGRATIONS: Record<number, string> = {
       last_ok_at INTEGER,
       failures   INTEGER NOT NULL DEFAULT 0
     );
+  `,
+  5: `
+    -- Why a token was rejected, in words (the app's Activity -> Scanned view).
+    ALTER TABLE screenings ADD COLUMN reason TEXT;
   `,
 };

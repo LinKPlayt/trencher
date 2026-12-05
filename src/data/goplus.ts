@@ -41,7 +41,8 @@ export function evaluateGoPlus(t: GoPlusToken): { flags: string[]; warnings: str
   if (t.default_account_state === '2') flags.push('new token accounts start frozen');
   if (on(t.default_account_state_upgradable)) flags.push('default account state can be changed (can freeze new holders)');
   if (t.non_transferable === '1') flags.push('non-transferable');
-  if (t.transfer_fee && Object.keys(t.transfer_fee).length > 0) flags.push('transfer fee');
+  const fee = transferFeeRate(t.transfer_fee);
+  if (fee > 0) flags.push(`transfer fee ${(fee * 100).toFixed(2)}%`);
   if (on(t.transfer_fee_upgradable)) flags.push('transfer fee can be added later');
   if (Array.isArray(t.transfer_hook) && t.transfer_hook.length > 0) flags.push('transfer hook');
   if (on(t.transfer_hook_upgradable)) flags.push('transfer hook can be added later');
@@ -55,6 +56,20 @@ export function evaluateGoPlus(t: GoPlusToken): { flags: string[]; warnings: str
 
   if (on(t.metadata_mutable)) warnings.push('metadata mutable');
   return { flags, warnings };
+}
+
+/** Highest current or scheduled fee rate (0.01 = 1%). An entry with a 0% fee is not a trap by itself
+ *  (the upgradable flag covers "can be raised later"). Unknown shapes count as a fee: fail closed. */
+export function transferFeeRate(f: GoPlusToken['transfer_fee']): number {
+  if (!f || Object.keys(f).length === 0) return 0;
+  const rates: unknown[] = [];
+  const cur = (f as { current_fee_rate?: { fee_rate?: unknown } }).current_fee_rate;
+  if (cur) rates.push(cur.fee_rate);
+  const sched = (f as { scheduled_fee_rate?: { fee_rate?: unknown }[] }).scheduled_fee_rate;
+  if (Array.isArray(sched)) for (const s of sched) rates.push(s?.fee_rate);
+  if (rates.length === 0) return 1;
+  const nums = rates.map((r) => Number(r));
+  return nums.some((n) => !Number.isFinite(n)) ? 1 : Math.max(0, ...nums);
 }
 
 /** Never throws: an outage or a token GoPlus hasn't indexed yet comes back as `indexed: false`. */

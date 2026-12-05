@@ -68,3 +68,49 @@ describe('Watchlist re-sightings', () => {
     expect(wl.due(t0 + 2 * 60_000).map((e) => e.mint)).toEqual(['M']); // the backoff still applies
   });
 });
+
+describe('Round 3 fixes', () => {
+  it('GoPlus: a 0% transfer-fee entry is not a veto; a real fee or an unknown shape is', async () => {
+    const { evaluateGoPlus, transferFeeRate } = await import('../src/data/goplus.js');
+    expect(transferFeeRate({})).toBe(0);
+    expect(transferFeeRate(null)).toBe(0);
+    expect(transferFeeRate({ current_fee_rate: { fee_rate: '0' }, scheduled_fee_rate: [{ fee_rate: '0' }] })).toBe(0);
+    expect(transferFeeRate({ current_fee_rate: { fee_rate: '0' }, scheduled_fee_rate: [{ fee_rate: '0.05' }] })).toBe(0.05);
+    expect(transferFeeRate({ weird: true })).toBe(1);
+    expect(evaluateGoPlus({ transfer_fee: { current_fee_rate: { fee_rate: '0.01' } } }).flags).toEqual(['transfer fee 1.00%']);
+    expect(evaluateGoPlus({ transfer_fee: { current_fee_rate: { fee_rate: '0' } } }).flags).toEqual([]);
+  });
+
+  it('switches between rules and Claude at runtime, remembers it, and refuses AI without a key', async () => {
+    const { createApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { openDb } = await import('../src/store/db.js');
+    const db = openDb(':memory:');
+    const noKey = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
+    expect(noKey.strategy.name).toBe('momentum-v0');
+    expect(() => noKey.setStrategy('ai')).toThrow(/ANTHROPIC_API_KEY/);
+    expect(() => noKey.setStrategy('yolo')).toThrow(/momentum/);
+
+    const withKey = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', ANTHROPIC_API_KEY: 'sk-test' }), db);
+    withKey.setStrategy('ai');
+    expect(withKey.strategy.name).toMatch(/^ai:/);
+    expect(withKey.engine.status().strategy).toMatch(/^ai:/);
+    const restarted = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', ANTHROPIC_API_KEY: 'sk-test' }), db);
+    expect(restarted.strategy.name).toMatch(/^ai:/); // the choice survives a restart
+    [noKey, withKey, restarted].forEach((a) => a.engine.stop());
+  });
+
+  it('journals the rejection reason in words, and counts unique tokens screened', async () => {
+    const { Journal } = await import('../src/journal/journal.js');
+    const { buildReport } = await import('../src/journal/report.js');
+    const { openDb } = await import('../src/store/db.js');
+    const db = openDb(':memory:');
+    const j = new Journal(db, { shadow: false });
+    const verdict = { mint: 'M', safe: false, score: 40, results: [{ id: 'min_liquidity', pass: false, severity: 'hard' as const, reason: 'liquidity $4000 (min $10000)' }] };
+    const snap = { mint: 'M', symbol: 'TKN', name: 'x', fetchedAt: Date.now() };
+    j.recordScreening({ snapshot: snap, verdict, stoppedAt: 'market' });
+    j.recordScreening({ snapshot: snap, verdict, stoppedAt: 'market' });
+    expect(db.get<{ reason: string }>('SELECT reason FROM screenings LIMIT 1')!.reason).toBe('liquidity $4000 (min $10000)');
+    expect(buildReport(db, 'paper', Date.now(), 86_400_000).screenings24h).toEqual({ total: 1, passed: 0 });
+  });
+});

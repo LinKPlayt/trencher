@@ -20,7 +20,7 @@ import { log, setLogLevel } from './logger.js';
 import { Portfolio } from './portfolio/portfolio.js';
 import { RiskManager } from './risk/riskManager.js';
 import { checkMintOnChain } from './safety/onchain.js';
-import type { Sql } from './store/sql.js';
+import { KeyValue, type Sql } from './store/sql.js';
 import { AiStrategy } from './strategy/ai.js';
 import { MomentumStrategy } from './strategy/momentum.js';
 import type { Strategy } from './strategy/strategy.js';
@@ -45,6 +45,9 @@ export interface App {
   overrides: Overrides;
   push: PushHub;
   recap: DailyRecap;
+  strategies: { momentum: Strategy; ai?: Strategy };
+  /** Switch between the rules and Claude from the app; remembered across restarts. */
+  setStrategy(kind: string): Strategy;
 }
 
 export interface AppOptions {
@@ -88,19 +91,17 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     executor = new PaperExecutor(jup, config.risk.slippageBps, config.wallet.paperExtraSlippagePct);
   }
 
-  let strategy: Strategy = new MomentumStrategy();
-  if (config.strategy.kind === 'ai') {
-    if (!config.strategy.anthropicApiKey) {
-      log.warn('STRATEGY=ai but ANTHROPIC_API_KEY is not set - using momentum-v0');
-    } else {
-      strategy = new AiStrategy({
-        apiKey: config.strategy.anthropicApiKey,
-        model: config.strategy.aiModel,
-        minConviction: config.strategy.aiMinConviction,
-        maxCallsPerHour: config.strategy.aiMaxCallsPerHour,
-      });
-    }
-  }
+  const momentum: Strategy = new MomentumStrategy();
+  const ai: Strategy | undefined = config.strategy.anthropicApiKey ? new AiStrategy({
+    apiKey: config.strategy.anthropicApiKey,
+    model: config.strategy.aiModel,
+    minConviction: config.strategy.aiMinConviction,
+    maxCallsPerHour: config.strategy.aiMaxCallsPerHour,
+  }) : undefined;
+  const kv = new KeyValue(sql);
+  const choice = kv.get<string>('strategy.choice') ?? config.strategy.kind;
+  if (choice === 'ai' && !ai) log.warn('AI strategy selected but ANTHROPIC_API_KEY is not set - using momentum-v0');
+  const strategy: Strategy = choice === 'ai' && ai ? ai : momentum;
 
   const alerter = new Alerter(config.alerts, `trencher ${config.mode}`);
   const push = new PushHub(sql);
@@ -127,5 +128,19 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     alert: (level, text) => alerter.send(level, text),
     history, solPrice, regime, recap,
   });
-  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap };
+  const app: App = {
+    config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap,
+    strategies: { momentum, ai },
+    setStrategy(kind: string) {
+      const next = kind === 'ai' ? ai : kind === 'momentum' ? momentum : undefined;
+      if (kind === 'ai' && !ai) throw new Error('Add an ANTHROPIC_API_KEY secret to the Worker first');
+      if (!next) throw new Error('strategy must be "momentum" or "ai"');
+      kv.set('strategy.choice', kind);
+      engine.setStrategy(next);
+      app.strategy = next;
+      log.warn(`strategy switched to ${next.name}`);
+      return next;
+    },
+  };
+  return app;
 }

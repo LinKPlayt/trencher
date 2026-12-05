@@ -115,6 +115,8 @@ export class Engine {
   }
 
   start() { this.d.hub.start(); }
+  /** Swap the decision maker at runtime (app setting). Filters and the risk manager are unaffected. */
+  setStrategy(s: Strategy) { this.d.strategy = s; }
   stop() { this.d.hub.stop(); }
 
   /** One engine cycle. Safe to call from a loop (Node) or an alarm (Durable Object); overlapping calls are skipped. */

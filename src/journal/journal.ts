@@ -64,10 +64,11 @@ export class Journal {
     const hard = r.verdict.results.filter((x) => !x.pass && x.severity === 'hard').map((x) => x.id);
     const soft = r.verdict.results.filter((x) => !x.pass && x.severity === 'soft').map((x) => x.id);
     const m = s.market;
-    this.sql.run(`INSERT INTO screenings (mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, mcap_usd, features)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    const reason = r.verdict.results.filter((x) => !x.pass && x.severity === 'hard').map((x) => x.reason).join('; ').slice(0, 300) || null;
+    this.sql.run(`INSERT INTO screenings (mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, mcap_usd, features, reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       s.mint, now, s.symbol, origin ?? null, r.stoppedAt ?? null, r.verdict.safe ? 1 : 0, r.verdict.score,
-      hard.join(','), soft.join(','), m?.priceUsd ?? null, m?.liquidityUsd ?? null, m?.marketCapUsd ?? null, JSON.stringify(featuresOf(s)));
+      hard.join(','), soft.join(','), m?.priceUsd ?? null, m?.liquidityUsd ?? null, m?.marketCapUsd ?? null, JSON.stringify(featuresOf(s)), reason);
 
     if (!this.opts.shadow || !m || !(m.priceUsd > 0)) return;
     const verdict = r.verdict.safe ? 'pass' : 'reject';

@@ -50,7 +50,7 @@ The Worker serves a mobile-first web app you install to your Home Screen:
 2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
 3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
 
-What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, pause/kill controls, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and Claude AI as the decision maker, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
 
 ## How it works
 

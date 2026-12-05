@@ -84,6 +84,7 @@
   .seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 2px; }
   .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); min-height: 32px; }
   .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+  .seg button:disabled { opacity: 0.4; }
 
   /* Chart */
   .chart { position: relative; margin-top: 10px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
@@ -295,7 +296,7 @@
 
     <section id="tab-activity" class="tab" hidden>
       <div class="seg" id="actSeg" style="justify-self: start">
-        <button data-view="trades" class="on">Trades</button><button data-view="decisions">Decisions</button><button data-view="log">Log</button>
+        <button data-view="trades" class="on">Trades</button><button data-view="scanned">Scanned</button><button data-view="decisions">Decisions</button><button data-view="log">Log</button>
       </div>
       <div class="card"><div id="activity" class="list"></div></div>
     </section>
@@ -335,6 +336,13 @@
           <button class="btn danger" data-ctl="kill">Kill: sell all</button>
           <button class="btn" data-ctl="reset">Reset kill</button>
         </div>
+      </div>
+      <div class="card">
+        <h2>Decision maker</h2>
+        <div class="seg" id="stratSeg" role="group" aria-label="Decision maker">
+          <button data-kind="momentum">Rules</button><button data-kind="ai">Claude AI</button>
+        </div>
+        <div id="stratText" class="muted" style="font-size: 14px; margin-top: 10px"></div>
       </div>
       <div class="card">
         <h2>Risk settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
@@ -463,7 +471,7 @@
     document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     window.scrollTo(0, 0);
-    if (name === 'settings') { loadSettings(); renderPush(); loadRecap(); }
+    if (name === 'settings') { loadSettings(); renderPush(); loadRecap(); loadStrategy(); }
     if (name === 'activity') renderActivity();
   }
   document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -726,6 +734,22 @@
       box.replaceChildren(...ts.map((t) => el('div', { class: 'item' }, avatar(t.symbol, t.imageUrl),
         el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol), el('div', { class: 'sub' }, t.reason)),
         el('div', { class: 'end' }, el('div', { class: 't ' + tone(t.pnlSol) }, signed(t.pnlSol, 4)), el('div', { class: 'sub num' }, signed(t.pnlPct, 1, '%') + ' · ' + ago(t.closedAt))))));
+    } else if (actView === 'scanned') {
+      try {
+        const rows = await api('/screenings?limit=120');
+        // Latest check per token.
+        const seen = new Set(), latest = [];
+        for (const r of rows) if (!seen.has(r.mint)) { seen.add(r.mint); latest.push(r); }
+        if (!latest.length) return box.replaceChildren(el('div', { class: 'empty' }, 'Nothing scanned yet. New tokens are checked once they reach the minimum age and liquidity.'));
+        const passed = latest.filter((r) => r.safe).length;
+        box.replaceChildren(
+          el('div', { class: 'sub', style: 'padding: 0 4px 6px' }, latest.length + ' tokens checked recently, ' + passed + ' passed every filter.'),
+          ...latest.slice(0, 50).map((r) => el('div', { class: 'item', style: 'align-items: flex-start' }, avatar(r.symbol),
+            el('div', { class: 'main' },
+              el('div', { class: 't' }, (r.symbol || short(r.mint)) + '  ', el('span', { class: 'badge ' + (r.safe ? 'normal' : 'risk-off'), style: 'font-size: 11px; padding: 2px 7px' }, r.safe ? 'passed' : STAGES[r.stopped_at] || 'rejected')),
+              el('div', { class: 'sub', style: 'white-space: normal' }, r.safe ? 'Passed every safety filter; the decision maker chose whether to buy.' : (r.reason || (r.hard_fails || '').replace(/_/g, ' ')))),
+            el('div', { class: 'end' }, el('div', { class: 'sub num' }, compactUsd(r.liquidity_usd)), el('div', { class: 'sub num' }, ago(r.at))))));
+      } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
     } else if (actView === 'decisions') {
       try {
         const ds = await api('/decisions?limit=40');
@@ -748,6 +772,8 @@
       } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
     }
   }
+
+  const STAGES = { market: 'liquidity/age', risk: 'contract & holders', bundle: 'bundles & snipers', trade: 'sell test', error: 'check failed' };
 
   // ---------- insights ----------
   function renderInsights() {
@@ -889,6 +915,28 @@
     try { const sub = await currentSub(); if (sub) { await post('/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); } toast('Notifications off'); } catch (e) { toast(e.message); }
     renderPush();
   }
+
+  // ---------- decision maker ----------
+  let strat = null;
+  async function loadStrategy() { try { strat = await api('/strategy'); renderStrategy(); } catch (e) { $('stratText').textContent = e.message; } }
+  function renderStrategy() {
+    if (!strat) return;
+    document.querySelectorAll('#stratSeg button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.kind === strat.kind);
+      b.disabled = b.dataset.kind === 'ai' && !strat.aiAvailable;
+    });
+    $('stratText').textContent = strat.kind === 'ai'
+      ? 'Claude (' + strat.model + ') reviews every token that passes the safety filters and decides whether to buy, with a written reason you can read in Activity → Decisions. It needs conviction ' + strat.minConviction + '+ to buy. Filters and risk limits still apply, and if Claude is unavailable the rules take over.'
+      : strat.aiAvailable
+        ? 'A fixed scoring rule (safety score, healthy trend, buy/sell balance, volume) picks among tokens that pass the filters. Switch to Claude to have AI make the call.'
+        : 'A fixed scoring rule picks among tokens that pass the filters. To let Claude decide instead, add an ANTHROPIC_API_KEY secret in Cloudflare (your Worker → Settings → Variables and Secrets), then come back here.';
+  }
+  document.querySelectorAll('#stratSeg button').forEach((b) => b.addEventListener('click', async () => {
+    if (!strat || b.dataset.kind === strat.kind || b.disabled) return;
+    if (b.dataset.kind === 'ai' && !(await confirmSheet('Let Claude decide?', 'Claude is only asked about tokens that pass every safety filter, at most ' + strat.maxCallsPerHour + ' times an hour. Usage is billed to your Anthropic account.', 'Use Claude AI'))) return;
+    try { strat = await post('/strategy', { kind: b.dataset.kind }); renderStrategy(); toast(strat.kind === 'ai' ? 'Claude is deciding now' : 'Rules are deciding now'); refresh(); }
+    catch (e) { toast(e.message); }
+  }));
 
   // ---------- daily recap ----------
   // The server keeps the hour in UTC; the phone shows and picks it in local time.

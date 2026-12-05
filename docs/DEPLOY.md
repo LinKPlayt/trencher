@@ -88,7 +88,7 @@ npx wrangler secret put RPC_URL
 npx wrangler secret put ALERT_WEBHOOK_URL     # Discord or Slack incoming webhook
 npx wrangler secret put TELEGRAM_BOT_TOKEN    # plus TELEGRAM_CHAT_ID
 npx wrangler secret put TELEGRAM_CHAT_ID
-npx wrangler secret put ANTHROPIC_API_KEY     # only with STRATEGY=ai
+npx wrangler secret put ANTHROPIC_API_KEY     # optional: lets you switch to Claude in Settings → Decision maker
 npx wrangler secret put JUPITER_API_KEY
 ```
 
@@ -126,9 +126,9 @@ The Home Screen icon shows a badge with the number of unread alerts; it clears w
 
 - **Home:** equity in SOL and USD, PnL today, 30 days and since start; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
 - **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
-- **Activity:** closed trades, strategy decisions and the live log.
+- **Activity:** closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
 - **Insights:** the go-live checklist, performance, exits by reason, shadow outcomes, filter quality and discovery source health.
-- **Settings:** notifications, trading controls, and risk settings.
+- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules or Claude AI), and risk settings.
 
 Pull down to refresh. The app follows the phone's light or dark mode. With no connection it opens with the last data it saw, and says how old it is.
 
@@ -170,7 +170,8 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | GET | `/api/positions` | open positions |
 | GET | `/api/trades?limit=` | closed trades |
 | GET | `/api/report?days=` | performance, shadow outcomes, filter quality, go-live checklist |
-| GET | `/api/decisions?limit=`, `/api/screenings?limit=` | journal rows |
+| GET | `/api/decisions?limit=`, `/api/screenings?limit=` | journal rows; screenings include `reason`, the hard failures in words |
+| GET / POST | `/api/strategy` | the active decision maker and whether Claude is available; `{"kind":"ai"}` or `{"kind":"momentum"}` to switch (remembered across restarts) |
 | GET | `/api/logs?limit=` | recent log lines (in memory) |
 | POST | `/api/control` | `{"action":"pause"\|"resume"\|"kill"\|"reset"}` or `{"action":"sell","mint":"..."}` |
 | POST | `/api/ensure` | start the engine and arm the alarm |
@@ -223,7 +224,7 @@ Paper and live positions are kept in separate books; switching modes never mixes
 
 - **Cloudflare:** one Durable Object kept awake around the clock (its outbound WebSockets hold it in memory), plus about 5,800 alarm runs a day at a 15-second loop. That may fit the Workers Free plan for paper trading, but Workers Paid (from $5/month) gives headroom and is recommended for live trading. Check Cloudflare's current Durable Objects pricing; `LOOP_INTERVAL_SECONDS` is the main lever.
 - **Solana RPC:** each screened candidate costs RPC calls (wallet histories, early blocks), plus one call per buy for the on-chain check. A private RPC's free tier is often enough for paper trading; raise `RPC_MAX_RPS` to match your plan.
-- **Claude (only with `STRATEGY=ai`):** at most `AI_MAX_CALLS_PER_HOUR` calls an hour (30 by default), and only when candidates pass every filter, which is usually far fewer. The system prompt is cached. See Anthropic's pricing page for current per-token rates.
+- **Claude (only while Claude is the decision maker):** at most `AI_MAX_CALLS_PER_HOUR` calls an hour (30 by default), and only when candidates pass every filter, which is usually far fewer. The system prompt is cached. See Anthropic's pricing page for current per-token rates.
 
 ## Running on a server instead
 

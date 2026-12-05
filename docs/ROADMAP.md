@@ -59,6 +59,12 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Repeat sightings no longer reset a token's re-check backoff
 - [x] In-app banner when the RPC refuses requests
 
+## Phase 9: Transparency and control ✅
+- [x] Switch between the scoring rules and Claude from the app, remembered across restarts
+- [x] Activity → Scanned: every recent token with the stage it stopped at and the reason in words (schema v5)
+- [x] Filter stats count unique tokens rather than repeat checks
+- [x] GoPlus no longer vetoes tokens whose Token-2022 transfer-fee entry is 0%
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

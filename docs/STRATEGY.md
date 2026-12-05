@@ -22,6 +22,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
     - Token names are treated as untrusted data.
     - Mints the model invents are ignored.
     - On any API error, refusal, or once `AI_MAX_CALLS_PER_HOUR` is used up, it falls back to `momentum` for that batch. The fallback is recorded in the decision's data.
+  - **Switching in the app:** Settings → Decision maker switches between the two at runtime when `ANTHROPIC_API_KEY` is set. The choice is stored in the database and overrides `STRATEGY` from then on. Filters and risk limits are the same either way.
 - **Risk gate** refuses new entries in these cases:
   - the kill switch is engaged, or entries are paused
   - `MAX_OPEN_POSITIONS` is reached
@@ -71,7 +72,7 @@ Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object stora
 
 | Table | What |
 |-------|------|
-| `screenings` | Every full screening: verdict, hard and soft failures, and a compact feature vector |
+| `screenings` | Every full screening: verdict, hard and soft failures, the failure reasons in words, and a compact feature vector. The report counts unique tokens, not re-checks. |
 | `decisions` | Every strategy decision with conviction and rationale |
 | `positions` / `fills` | Every position (paper and live kept separately) and every buy and sell |
 | `outcomes` | **Shadow tracking:** every screened token, traded or not, is followed for 4 hours |

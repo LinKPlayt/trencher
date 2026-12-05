@@ -93,6 +93,14 @@ export class TraderAgent {
     }
   }
 
+  private strategyInfo(app: App) {
+    const s = app.config.strategy;
+    return {
+      kind: app.strategy === app.strategies.ai ? 'ai' : 'momentum', name: app.strategy.name, aiAvailable: !!app.strategies.ai,
+      model: s.aiModel, minConviction: s.aiMinConviction, maxCallsPerHour: s.aiMaxCallsPerHour,
+    };
+  }
+
   /** Everything the app's home screen needs, in one round trip (phones on cellular hate waterfalls). */
   private overview(app: App, range: string) {
     const positions = app.portfolio.positions;
@@ -141,7 +149,8 @@ export class TraderAgent {
         case '/trades': return json(app.portfolio.closedTrades(limit));
         case '/report': return json(buildReport(this.sql, app.config.mode, Date.now(), Number(url.searchParams.get('days') ?? 30) * 86_400_000));
         case '/decisions': return json(this.sql.all('SELECT * FROM decisions ORDER BY at DESC LIMIT ?', limit));
-        case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd FROM screenings ORDER BY at DESC LIMIT ?', limit));
+        case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, reason FROM screenings ORDER BY at DESC LIMIT ?', limit));
+        case '/strategy': return json(this.strategyInfo(app));
         case '/logs': return json(this.logs.slice(-limit));
         case '/overview': return json(this.overview(app, url.searchParams.get('range') ?? '24h'));
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
@@ -170,6 +179,12 @@ export class TraderAgent {
       } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
+    if (req.method === 'POST' && path === '/strategy') {
+      const body = (await req.json().catch(() => ({}))) as { kind?: string };
+      try { app.setStrategy(String(body.kind)); return json(this.strategyInfo(app)); }
+      catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
     if (req.method === 'POST' && path === '/recap') {
       const body = (await req.json().catch(() => ({}))) as { enabled?: boolean; hourUtc?: number; send?: boolean };
       try {
@@ -187,6 +202,7 @@ export class TraderAgent {
     if (req.method === 'POST' && path === '/settings') {
       const body = (await req.json().catch(() => ({}))) as { changes?: Record<string, unknown>; reset?: boolean };
       try {
+        if (!body.reset && (!body.changes || Object.keys(body.changes).length === 0)) return json({ error: 'nothing to change' }, 400);
         const list = body.reset ? app.overrides.reset() : app.overrides.update(body.changes ?? {});
         log.warn('settings changed from the app', { changes: body.reset ? 'reset to defaults' : body.changes });
         return json(list);
