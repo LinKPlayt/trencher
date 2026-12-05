@@ -1,4 +1,6 @@
-import { DASHBOARD_HTML } from './dashboard.js';
+import APP_HTML from './app.html';
+import { ICON_180_PNG, ICON_192_PNG, ICON_512_PNG, ICON_SVG } from './icons.js';
+import { MANIFEST, SERVICE_WORKER } from './pwa.js';
 import type { Env, ExecutionContext, ScheduledController } from './types.js';
 
 export { TraderAgent } from './agent.js';
@@ -22,17 +24,42 @@ const securityHeaders = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  // Token logos come only from DexScreener's CDN (the server filters URLs too).
+  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: https://*.dexscreener.com; "
+    + "connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
+
+const png = (b64: string) => {
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return new Response(bytes, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=604800' } });
+};
+
+/** Static app routes: the iPhone web app, its manifest, service worker and icons. */
+function staticRoute(path: string): Response | undefined {
+  switch (path) {
+    case '/': case '/index.html':
+      return new Response(APP_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', ...securityHeaders } });
+    case '/manifest.webmanifest':
+      return new Response(JSON.stringify(MANIFEST), { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } });
+    case '/sw.js':
+      return new Response(SERVICE_WORKER, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache', 'service-worker-allowed': '/' } });
+    case '/apple-touch-icon.png': case '/apple-touch-icon-precomposed.png': return png(ICON_180_PNG);
+    case '/icon-192.png': return png(ICON_192_PNG);
+    case '/icon-512.png': return png(ICON_512_PNG);
+    case '/icon.svg': case '/favicon.ico':
+      return new Response(ICON_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=604800' } });
+    case '/health': return new Response('ok');
+  }
+  return undefined;
+}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/index.html') {
-      return new Response(DASHBOARD_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', ...securityHeaders } });
-    }
-    if (url.pathname === '/health') return new Response('ok');
-    // Public, reveals nothing secret: lets the dashboard show setup steps until a token is configured.
+    const page = req.method === 'GET' ? staticRoute(url.pathname) : undefined;
+    if (page) return page;
+    // Public, reveals nothing secret: lets the app show setup steps until a token is configured.
     if (url.pathname === '/setup') return Response.json({ ready: tokenReady(env.DASHBOARD_TOKEN) }, { headers: { 'cache-control': 'no-store' } });
     if (!url.pathname.startsWith('/api/')) return new Response('not found', { status: 404 });
 
@@ -42,7 +69,9 @@ export default {
     const given = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     if (!safeEqual(given, token)) return Response.json({ error: 'unauthorized' }, { status: 401 });
 
-    return trader(env).fetch(new Request(`https://trader${url.pathname}${url.search}`, req));
+    const fwd = new Request(`https://trader${url.pathname}${url.search}`, req);
+    fwd.headers.set('x-app-origin', url.origin);
+    return trader(env).fetch(fwd);
   },
 
   /** Cron watchdog: wakes the Durable Object and makes sure its alarm loop is running. */

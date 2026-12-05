@@ -1,6 +1,11 @@
 import { Alerter } from './alerts.js';
 import type { Config } from './config.js';
 import { Controls } from './control/controls.js';
+import { Overrides } from './control/overrides.js';
+import { SolPrice } from './data/solPrice.js';
+import { History } from './journal/history.js';
+import { PushHub } from './push/hub.js';
+import { MarketRegime } from './risk/regime.js';
 import { JupiterClient } from './data/jupiter.js';
 import { SolanaRpc } from './data/rpc.js';
 import { createDiscovery, type Discovery } from './discovery/index.js';
@@ -33,6 +38,11 @@ export interface App {
   discovery: Discovery;
   engine: Engine;
   alerter: Alerter;
+  history: History;
+  solPrice: SolPrice;
+  regime: MarketRegime;
+  overrides: Overrides;
+  push: PushHub;
 }
 
 export interface AppOptions {
@@ -49,6 +59,8 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const jup = new JupiterClient(config.engine.jupiterApiUrl, config.engine.jupiterApiKey);
   const portfolio = new Portfolio(sql, config.mode, config.wallet.paperStartingSol);
   const controls = new Controls(sql);
+  // Settings changed from the app are re-applied on top of env config before anything reads it.
+  const overrides = new Overrides(sql, config);
   const journal = new Journal(sql, { shadow: config.journal.shadowTracking });
   const discovery = createDiscovery(config, sql);
 
@@ -89,6 +101,14 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   }
 
   const alerter = new Alerter(config.alerts, `trencher ${config.mode}`);
+  const push = new PushHub(sql);
+  alerter.addSink({
+    active: () => push.count > 0,
+    send: (level, title, body) => push.send({ title, body, level, tag: level === 'trade' ? undefined : level, url: '/' }),
+  });
+  const history = new History(sql);
+  const solPrice = new SolPrice();
+  const regime = new MarketRegime(sql, solPrice, config.regime);
   if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
   const risk = new RiskManager(config.risk, controls);
   const engine = new Engine({
@@ -100,6 +120,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
       : undefined,
     alert: (level, text) => alerter.send(level, text),
+    history, solPrice, regime,
   });
-  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter };
+  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push };
 }

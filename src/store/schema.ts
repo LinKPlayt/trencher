@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -167,5 +167,37 @@ export const MIGRATIONS: Record<number, string> = {
       data        TEXT NOT NULL DEFAULT '{}'
     );
     CREATE INDEX decisions_at ON decisions(at);
+  `,
+  4: `
+    -- Equity curve: one snapshot every few minutes per mode.
+    CREATE TABLE equity (
+      mode         TEXT NOT NULL,
+      at           INTEGER NOT NULL,
+      equity_sol   REAL NOT NULL,
+      cash_sol     REAL NOT NULL,
+      exposure_sol REAL NOT NULL,
+      sol_usd      REAL,
+      PRIMARY KEY (mode, at)
+    );
+
+    -- Price path of each position (value multiple vs entry), for the app's sparklines.
+    CREATE TABLE marks (
+      position_id INTEGER NOT NULL,
+      at          INTEGER NOT NULL,
+      mult        REAL NOT NULL,
+      value_sol   REAL NOT NULL,
+      PRIMARY KEY (position_id, at)
+    );
+
+    -- Web Push subscriptions (iPhone home-screen app, desktop browsers).
+    CREATE TABLE push_subs (
+      endpoint   TEXT PRIMARY KEY,
+      p256dh     TEXT NOT NULL,
+      auth       TEXT NOT NULL,
+      label      TEXT,
+      created_at INTEGER NOT NULL,
+      last_ok_at INTEGER,
+      failures   INTEGER NOT NULL DEFAULT 0
+    );
   `,
 };

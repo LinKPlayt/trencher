@@ -11,6 +11,12 @@ export interface AlertConfig {
   level: 'all' | 'important';
 }
 
+/** Extra delivery channel, e.g. Web Push to the iPhone app. */
+export interface AlertSink {
+  active: () => boolean;
+  send: (level: AlertLevel, title: string, body: string) => Promise<unknown>;
+}
+
 /**
  * Push notifications for an unattended bot: buys, sells, rug exits, write-offs and the entry gate closing
  * (kill switch, daily loss limit, losing-streak cooldown). Fire-and-forget, never throws into the engine.
@@ -18,12 +24,16 @@ export interface AlertConfig {
  */
 export class Alerter {
   private pending = new Set<Promise<void>>();
+  private sinks: AlertSink[] = [];
   private sentThisHour = 0;
   private hourStart = 0;
 
   constructor(private cfg: AlertConfig, private prefix = 'trencher', private maxPerHour = 60, private fetchFn: typeof fetch = (...a) => fetch(...a)) {}
 
-  get enabled() { return !!(this.cfg.webhookUrl || (this.cfg.telegramBotToken && this.cfg.telegramChatId)); }
+  addSink(s: AlertSink) { this.sinks.push(s); }
+
+  private get chatEnabled() { return !!(this.cfg.webhookUrl || (this.cfg.telegramBotToken && this.cfg.telegramChatId)); }
+  get enabled() { return this.chatEnabled || this.sinks.some((s) => s.active()); }
 
   send(level: AlertLevel, text: string) {
     if (!this.enabled) return;
@@ -33,7 +43,11 @@ export class Alerter {
     if (++this.sentThisHour > this.maxPerHour && level !== 'critical') return;
     const icon = level === 'critical' ? '🛑' : level === 'warn' ? '⚠️' : '•';
     const msg = `${icon} [${this.prefix}] ${text}`.slice(0, 1900);
-    const p = this.deliver(msg).catch((err) => log.debug('alert delivery failed', { err: String(err) }));
+    const title = level === 'critical' ? 'Action needed' : level === 'warn' ? 'Heads up' : 'Trade';
+    const jobs: Promise<unknown>[] = [];
+    if (this.chatEnabled) jobs.push(this.deliver(msg));
+    for (const s of this.sinks) if (s.active()) jobs.push(s.send(level, title, text.slice(0, 300)));
+    const p = Promise.all(jobs).then(() => undefined).catch((err) => log.debug('alert delivery failed', { err: String(err) }));
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));
   }

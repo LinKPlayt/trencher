@@ -17,7 +17,7 @@ export interface DsPair {
   txns?: { h1?: { buys: number; sells: number } };
   priceChange?: { m5?: number; h1?: number };
   pairCreatedAt?: number;
-  info?: { websites?: unknown[]; socials?: unknown[] };
+  info?: { imageUrl?: string; websites?: unknown[]; socials?: unknown[] };
 }
 
 interface DsProfile {
@@ -55,6 +55,15 @@ export async function getPairsBatch(mints: string[]): Promise<Map<string, DsPair
   return out;
 }
 
+/** Token logos are only used from DexScreener's own CDN (the app's CSP allows nothing else). */
+export function safeImageUrl(u: unknown): string | undefined {
+  if (typeof u !== 'string') return undefined;
+  try {
+    const url = new URL(u);
+    return url.protocol === 'https:' && /(^|\.)dexscreener\.com$/.test(url.hostname) ? url.toString() : undefined;
+  } catch { return undefined; }
+}
+
 /** Picks the deepest-liquidity pair where `mint` is the base token. */
 export function bestMarket(mint: string, pairs: DsPair[]): { market?: MarketData; symbol?: string; name?: string } {
   const own = pairs.filter((p) => p.chainId === 'solana' && p.baseToken.address === mint);
@@ -82,6 +91,7 @@ export function bestMarket(mint: string, pairs: DsPair[]): { market?: MarketData
       pairCreatedAt: p.pairCreatedAt,
       hasSocials: (p.info?.socials?.length ?? 0) > 0,
       hasWebsite: (p.info?.websites?.length ?? 0) > 0,
+      imageUrl: safeImageUrl(p.info?.imageUrl),
     },
   };
 }

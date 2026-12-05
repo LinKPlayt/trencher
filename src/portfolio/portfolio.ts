@@ -16,6 +16,8 @@ export interface PositionState {
   lastPriceUsd?: number;
   /** Consecutive failed valuations: a sell route disappearing is itself a red flag. */
   valuationFailures?: number;
+  /** Token logo for the app. */
+  imageUrl?: string;
 }
 
 export interface Position {
@@ -52,6 +54,7 @@ export interface ClosedTrade {
   closedAt: number;
   reason: string;
   strategy?: string;
+  imageUrl?: string;
 }
 
 export interface OpenInput {
@@ -257,6 +260,7 @@ export class Portfolio {
       id: r.id, mint: r.mint, symbol: r.symbol, costSol: r.cost_sol, proceedsSol: r.realized_sol, pnlSol: r.pnl_sol,
       pnlPct: r.cost_sol > 0 ? (r.pnl_sol / r.cost_sol) * 100 : 0, openedAt: r.opened_at, closedAt: r.closed_at,
       reason: r.exit_reason, strategy: r.strategy ?? undefined,
+      imageUrl: (JSON.parse(r.data || '{}') as PositionState).imageUrl,
     }));
   }
 }

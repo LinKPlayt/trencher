@@ -39,6 +39,13 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Dashboard: positions with manual sell, trades, performance, go-live checklist, shadow outcomes, filter quality, decisions, discovery health, logs, pause/kill/reset controls
 - [x] CLIs: `report`, `ctl`
 
+## Phase 6: iPhone app and market awareness ✅
+- [x] Installable iPhone web app (PWA): Home Screen icon, full screen, safe areas, light and dark, tab bar, pull to refresh
+- [x] Native push notifications via Web Push (RFC 8291/8292 on WebCrypto, self-generated VAPID keys, dead-subscription pruning)
+- [x] Equity curve history and per-position price marks; token logos from DexScreener
+- [x] Market-regime gate: SOL/USD trend (Jupiter price API), launch-market temperature and rug rate scale or stop entries
+- [x] Risk settings editable from the phone, bounded and persisted
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

@@ -108,6 +108,8 @@ export interface MarketData {
   pairCreatedAt?: number;
   hasSocials: boolean;
   hasWebsite: boolean;
+  /** Token logo (DexScreener CDN only). */
+  imageUrl?: string;
 }
 
 export interface Holder {

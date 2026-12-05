@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="trencher">
+<meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>trencher</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --surface-2: #f1f1f1;
+    --ink: #191919; --ink-2: #666666; --line: #e6e6e6;
+    --series: #257de0; --series-fill: rgba(37, 125, 224, 0.12);
+    --good: #006c10; --bad: #dc3c3d; --warn: #9a6400;
+    --good-bg: rgba(10, 172, 35, 0.10); --bad-bg: rgba(220, 60, 61, 0.10); --warn-bg: rgba(251, 179, 21, 0.16);
+    --accent: #257de0;
+    --radius: 16px;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --surface-2: #232323;
+      --ink: #efefef; --ink-2: #9c9c9c; --line: #2c2c2c;
+      --series: #338ced; --series-fill: rgba(51, 140, 237, 0.16);
+      --good: #53c556; --bad: #eb6263; --warn: #fbb315;
+      --good-bg: rgba(83, 197, 86, 0.14); --bad-bg: rgba(235, 98, 99, 0.14); --warn-bg: rgba(251, 179, 21, 0.14);
+      --accent: #338ced;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { background: var(--page); }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; }
+  button, input { font: inherit; color: inherit; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--ink-2); }
+  .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  [hidden] { display: none !important; }
+
+  /* Top bar */
+  .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top) + 10px) 18px 10px; background: color-mix(in srgb, var(--page) 86%, transparent);
+    -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 0.5px solid var(--line); }
+  .top img { width: 28px; height: 28px; border-radius: 7px; }
+  .top h1 { font-size: 19px; font-weight: 700; margin: 0; letter-spacing: -0.2px; }
+  .pill { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+  .pill.live { background: var(--bad); color: #fff; }
+  .status { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+  .dot.on { background: var(--good); box-shadow: 0 0 0 3px var(--good-bg); }
+  .dot.off { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+
+  main { max-width: 720px; margin: 0 auto; padding: 14px 14px calc(92px + env(safe-area-inset-bottom)); }
+  .tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; animation: fade 0.18s ease-out; }
+  html, body { overflow-x: hidden; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .card { background: var(--surface); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
+  .card h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--ink-2); margin: 0 0 10px; }
+  .card h2 .right { float: right; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .spread { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+  /* Hero */
+  .hero .label { font-size: 14px; color: var(--ink-2); }
+  .hero .big { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1.1; margin: 2px 0; }
+  .hero .big small { font-size: 20px; font-weight: 600; color: var(--ink-2); letter-spacing: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip { font-size: 14px; font-weight: 600; padding: 6px 10px; border-radius: 10px; background: var(--surface-2); }
+  .chip.good { background: var(--good-bg); } .chip.bad { background: var(--bad-bg); }
+  .chip span { font-weight: 500; color: var(--ink-2); margin-right: 4px; }
+
+  /* Segmented control */
+  .seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 2px; }
+  .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); min-height: 32px; }
+  .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+
+  /* Chart */
+  .chart { position: relative; margin-top: 10px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .tip { position: absolute; top: -6px; transform: translateX(-50%); background: var(--ink); color: var(--page); font-size: 12px; font-weight: 600;
+    padding: 4px 8px; border-radius: 8px; white-space: nowrap; pointer-events: none; }
+  .empty { color: var(--ink-2); font-size: 14px; padding: 18px 4px; text-align: center; }
+
+  /* Stats */
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .stat .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .stat .s { font-size: 13px; color: var(--ink-2); }
+
+  /* Regime */
+  .regime { display: flex; gap: 12px; align-items: flex-start; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; padding: 5px 10px; border-radius: 10px; white-space: nowrap; }
+  .badge.normal { background: var(--good-bg); color: var(--good); }
+  .badge.caution { background: var(--warn-bg); color: var(--warn); }
+  .badge.risk-off { background: var(--bad-bg); color: var(--bad); }
+  .badge svg { width: 14px; height: 14px; }
+
+  /* Progress */
+  .bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin: 10px 0 6px; }
+  .bar > i { display: block; height: 100%; border-radius: 999px; background: var(--series); transition: width 0.4s; }
+
+  /* Lists */
+  .list { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .item { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 0.5px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item .main { flex: 1; min-width: 0; }
+  .item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .sub { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .end { text-align: right; flex-shrink: 0; }
+  .item .end .t { font-variant-numeric: tabular-nums; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-weight: 700; font-size: 15px;
+    color: #fff; overflow: hidden; background: var(--series); }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+  /* Position cards */
+  .pos .head { display: flex; align-items: center; gap: 12px; }
+  .pos .head .main { flex: 1; min-width: 0; }
+  .pos .sym { font-size: 17px; font-weight: 700; }
+  .pos .val { text-align: right; }
+  .pos .val .t { font-size: 17px; font-weight: 700; }
+  .pos .spark { margin: 12px 0 4px; }
+  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .facts div { font-size: 12px; color: var(--ink-2); }
+  .facts b { display: block; font-size: 14px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 10px; margin-top: 12px; }
+
+  /* Buttons */
+  .btn { border: 0; border-radius: 12px; padding: 0 16px; min-height: 44px; font-weight: 600; background: var(--surface-2); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.danger { background: var(--bad-bg); color: var(--bad); }
+  .btn.block { width: 100%; }
+  .btn:active { transform: scale(0.98); opacity: 0.85; }
+  .btn[disabled] { opacity: 0.5; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* Checklist */
+  .check { display: flex; gap: 10px; padding: 9px 0; border-bottom: 0.5px solid var(--line); }
+  .check:last-child { border-bottom: 0; }
+  .check .ic { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-size: 13px; font-weight: 800; }
+  .check .ic.ok { background: var(--good-bg); color: var(--good); }
+  .check .ic.no { background: var(--surface-2); color: var(--ink-2); }
+  .check .t { font-weight: 600; font-size: 15px; }
+  .check .d { font-size: 13px; color: var(--ink-2); }
+
+  /* Tables (insights) */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tbl th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 6px 4px; }
+  .tbl td { padding: 8px 4px; border-top: 0.5px solid var(--line); }
+  .tbl .r { text-align: right; }
+  .hbar { height: 6px; border-radius: 0 4px 4px 0; background: var(--series); min-width: 2px; }
+
+  /* Settings */
+  .setting { padding: 12px 0; border-bottom: 0.5px solid var(--line); }
+  .setting:last-child { border-bottom: 0; }
+  .setting .help { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+  .stepper { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .stepper button { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--surface-2); font-size: 22px; font-weight: 600; }
+  .stepper input { width: 76px; height: 40px; text-align: center; border: 0; border-radius: 10px; background: transparent; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .stepper input:focus { outline: 2px solid var(--accent); }
+  .tag { font-size: 11px; font-weight: 700; color: var(--accent); margin-left: 6px; }
+  .savebar { position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); display: flex; gap: 10px; z-index: 3; }
+
+  /* Banner */
+  .banner { border-radius: var(--radius); padding: 12px 14px; font-size: 14px; display: flex; gap: 10px; align-items: flex-start; }
+  .banner.warn { background: var(--warn-bg); }
+  .banner.bad { background: var(--bad-bg); }
+  .banner.info { background: var(--surface); box-shadow: var(--shadow); }
+
+  /* Logs */
+  .logs { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; }
+  .logs .w { color: var(--bad); }
+
+  /* Tab bar */
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: center;
+    background: color-mix(in srgb, var(--surface) 88%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+    border-top: 0.5px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .tabbar .in { display: flex; width: 100%; max-width: 720px; }
+  .tabbar button { flex: 1; border: 0; background: transparent; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    font-size: 10.5px; font-weight: 600; color: var(--ink-2); min-height: 52px; position: relative; }
+  .tabbar button svg { width: 25px; height: 25px; }
+  .tabbar button.on { color: var(--accent); }
+  .tabbar .count { position: absolute; top: 4px; left: calc(50% + 6px); background: var(--accent); color: #fff; font-size: 10px; border-radius: 999px; padding: 1px 5px; }
+
+  /* Sheet + toast */
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 20; display: flex; align-items: flex-end; justify-content: center; animation: fade 0.15s; }
+  .sheet { background: var(--surface); width: 100%; max-width: 520px; border-radius: 20px 20px 0 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); }
+  .sheet h3 { margin: 0 0 6px; font-size: 19px; }
+  .sheet p { margin: 0 0 16px; color: var(--ink-2); font-size: 15px; }
+  .sheet .btn { margin-top: 8px; }
+  .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30; background: var(--ink); color: var(--page);
+    padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; max-width: 90vw; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2); }
+
+  /* Pull to refresh */
+  .ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--ink-2); font-size: 13px; transition: height 0.2s; }
+
+  /* Login */
+  .login { max-width: 420px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 56px) 20px 40px; text-align: center; }
+  .login img { width: 84px; height: 84px; border-radius: 20px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); }
+  .login h1 { font-size: 30px; margin: 18px 0 4px; letter-spacing: -0.5px; }
+  .login p { color: var(--ink-2); margin: 0 0 22px; }
+  .login input { width: 100%; height: 50px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); padding: 0 14px; font-size: 17px; margin-bottom: 10px; }
+  .login .card { text-align: left; margin-bottom: 18px; font-size: 14px; }
+  .login ol { margin: 6px 0 0; padding-left: 20px; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+
+  @media (min-width: 760px) { .stats { grid-template-columns: repeat(4, 1fr); } }
+</style>
+</head>
+<body>
+
+<div id="login" class="login" hidden>
+  <img src="/icon-192.png" alt="">
+  <h1>trencher</h1>
+  <p>Autonomous Solana meme-coin trader</p>
+  <div id="setup" class="card" hidden>
+    <strong>One setup step left.</strong> The dashboard password isn't set yet, so the API is locked.
+    <ol>
+      <li>In the Cloudflare dashboard open <em>Workers &amp; Pages</em> → <em>trencher</em> → <em>Settings</em> → <em>Variables and Secrets</em>.</li>
+      <li>Add a variable of type <strong>Secret</strong> named <code>DASHBOARD_TOKEN</code> with 16 or more random characters, and deploy.</li>
+      <li>Reload this page and enter that value below.</li>
+    </ol>
+  </div>
+  <form id="loginForm">
+    <input id="token" type="password" autocomplete="current-password" placeholder="Dashboard token" aria-label="Dashboard token">
+    <button class="btn primary block" type="submit">Sign in</button>
+  </form>
+  <p id="loginErr" class="bad" style="margin-top: 12px"></p>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <img src="/icon-192.png" alt="">
+    <h1>trencher</h1>
+    <span id="mode" class="pill">paper</span>
+    <div class="status"><span id="dot" class="dot"></span><span id="statusText" class="num">…</span></div>
+  </header>
+  <div id="ptr" class="ptr">Release to refresh</div>
+
+  <main>
+    <section id="tab-home" class="tab">
+      <div id="banners" class="tab" style="gap: 10px"></div>
+      <div class="card hero">
+        <div class="spread"><span class="label">Equity</span><span id="heroUsd" class="label num"></span></div>
+        <div id="heroEquity" class="big num">–</div>
+        <div id="heroSub" class="muted num" style="font-size: 14px"></div>
+        <div id="heroChips" class="chips"></div>
+      </div>
+      <div class="card">
+        <div class="spread">
+          <h2 style="margin: 0">Equity curve</h2>
+          <div class="seg" id="rangeSeg">
+            <button data-range="24h" class="on">24H</button><button data-range="7d">7D</button><button data-range="30d">30D</button><button data-range="all">ALL</button>
+          </div>
+        </div>
+        <div id="equityChart" class="chart"></div>
+      </div>
+      <div class="card">
+        <h2>Market <span id="solPrice" class="right num"></span></h2>
+        <div id="regime" class="regime"></div>
+      </div>
+      <div class="card" id="readyCard" role="button">
+        <h2>Go-live readiness <span id="readyCount" class="right num"></span></h2>
+        <div class="bar"><i id="readyBar" style="width: 0"></i></div>
+        <div id="readyText" class="muted" style="font-size: 14px"></div>
+      </div>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <section id="tab-positions" class="tab" hidden>
+      <div id="posSummary" class="card" style="padding: 12px 16px"></div>
+      <div id="positions" class="tab" style="gap: 12px"></div>
+    </section>
+
+    <section id="tab-activity" class="tab" hidden>
+      <div class="seg" id="actSeg" style="justify-self: start">
+        <button data-view="trades" class="on">Trades</button><button data-view="decisions">Decisions</button><button data-view="log">Log</button>
+      </div>
+      <div class="card"><div id="activity" class="list"></div></div>
+    </section>
+
+    <section id="tab-insights" class="tab" hidden>
+      <div class="card"><h2>Go-live checklist <span id="readyPill" class="right"></span></h2><div id="checklist"></div>
+        <p class="muted" style="font-size: 13px; margin: 10px 0 0">From the last 30 days. Don't fund a live wallet until every row passes, then start small.</p></div>
+      <div class="card"><h2>Performance · 30 days</h2><div id="perf"></div></div>
+      <div class="card"><h2>Exits by reason</h2><div id="exits"></div></div>
+      <div class="card"><h2>Shadow outcomes</h2><p class="muted" style="font-size: 13px; margin: -4px 0 8px">What every screened token did afterwards, traded or not.</p><div id="shadow"></div></div>
+      <div class="card"><h2>Filter quality</h2><p class="muted" style="font-size: 13px; margin: -4px 0 8px">Of the tokens each filter rejected: share that later rugged (good) vs. went 2x anyway (missed).</p><div id="filters" style="overflow-x: auto"></div></div>
+      <div class="card"><h2>Discovery</h2><div id="sources"></div></div>
+    </section>
+
+    <section id="tab-settings" class="tab" hidden>
+      <div class="card" id="installCard" hidden>
+        <h2>Install on iPhone</h2>
+        <div style="font-size: 15px">Tap <strong>Share</strong>
+          <svg viewBox="0 0 24 24" width="18" height="18" style="vertical-align: -3px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+          in Safari, then <strong>Add to Home Screen</strong>. Open trencher from your Home Screen to get a full-screen app and notifications.</div>
+      </div>
+      <div class="card">
+        <h2>Notifications</h2>
+        <div id="pushText" class="muted" style="font-size: 14px; margin-bottom: 12px"></div>
+        <div class="grid2" id="pushButtons"></div>
+      </div>
+      <div class="card">
+        <h2>Trading <span id="ctlState" class="right"></span></h2>
+        <div class="grid2">
+          <button class="btn" data-ctl="pause">Pause entries</button>
+          <button class="btn" data-ctl="resume">Resume</button>
+          <button class="btn danger" data-ctl="kill">Kill: sell all</button>
+          <button class="btn" data-ctl="reset">Reset kill</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Risk settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
+        <div id="settings"></div>
+      </div>
+      <div class="savebar" id="saveBar" hidden>
+        <button class="btn block" id="discardSettings">Discard</button>
+        <button class="btn primary block" id="saveSettings">Save changes</button>
+      </div>
+      <div class="card">
+        <h2>About</h2>
+        <div id="about" class="list"></div>
+        <button class="btn block" id="logout" style="margin-top: 10px">Sign out</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar"><div class="in">
+    <button data-tab="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 8-8"/><path d="M14 8h6v6"/></svg>Home</button>
+    <button data-tab="positions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="15" r="5"/></svg>Positions<span id="posCount" class="count" hidden></span></button>
+    <button data-tab="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Activity</button>
+    <button data-tab="insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Insights</button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  </div></nav>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const MINUS = '−';
+  let token = localStorage.getItem('trencher.token') || '';
+  let data = null;
+  let range = localStorage.getItem('trencher.range') || '24h';
+  let actView = 'trades';
+  let timer = null;
+  let settingsDraft = null;
+  let settingsList = null;
+
+  // ---------- helpers ----------
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    if (props) for (const [k, v] of Object.entries(props)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'style') n.setAttribute('style', v);
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  }
+  const svgEl = (tag, attrs) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; };
+  const isNum = (x) => typeof x === 'number' && isFinite(x);
+  const fmt = (x, d) => (isNum(x) ? x.toFixed(d == null ? 4 : d) : '–');
+  const signed = (x, d, unit) => (isNum(x) ? (x > 0 ? '+' : x < 0 ? MINUS : '') + Math.abs(x).toFixed(d) + (unit || '') : '–');
+  const tone = (x) => (isNum(x) ? (x > 0 ? 'good' : x < 0 ? 'bad' : '') : '');
+  const usd = (x) => (isNum(x) ? x.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(x) < 10 ? 2 : 0 }) : '');
+  const compactUsd = (x) => (isNum(x) ? '$' + Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(x) : '–');
+  function ago(t) {
+    if (!t) return '–';
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return Math.round(s) + 's';
+    if (s < 3600) return Math.round(s / 60) + 'm';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.round((s % 3600) / 60) + 'm';
+    return Math.floor(s / 86400) + 'd';
+  }
+  const short = (m) => (m ? m.slice(0, 4) + '…' + m.slice(-4) : '');
+  const hueOf = (s) => { let h = 0; for (const c of s || '?') h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  function avatar(symbol, imageUrl) {
+    const a = el('div', { class: 'avatar', style: 'background: hsl(' + hueOf(symbol) + ' 55% 45%)' }, (symbol || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?');
+    if (imageUrl && imageUrl.startsWith('https://')) {
+      const img = el('img', { src: imageUrl, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+      img.addEventListener('error', () => img.remove());
+      img.addEventListener('load', () => { a.textContent = ''; a.append(img); });
+    }
+    return a;
+  }
+  function toast(msg) {
+    const t = el('div', { class: 'toast', role: 'status' }, msg);
+    document.body.append(t);
+    setTimeout(() => t.remove(), 2600);
+  }
+  function confirmSheet(title, body, action, danger) {
+    return new Promise((resolve) => {
+      const close = (v) => { scrim.remove(); resolve(v); };
+      const scrim = el('div', { class: 'scrim', onclick: (e) => { if (e.target === scrim) close(false); } },
+        el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' },
+          el('h3', null, title), el('p', null, body),
+          el('button', { class: 'btn block ' + (danger ? 'danger' : 'primary'), onclick: () => close(true) }, action),
+          el('button', { class: 'btn block', onclick: () => close(false) }, 'Cancel')));
+      document.body.append(scrim);
+    });
+  }
+
+  // ---------- API ----------
+  async function api(path, init) {
+    const res = await fetch('/api' + path, { ...init, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } });
+    if (res.status === 401) { showLogin('Wrong token.'); throw new Error('unauthorized'); }
+    const body = await res.json().catch(() => ({}));
+    if (body.setup) { showLogin(); throw new Error('setup needed'); }
+    if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status) + (body.startError ? ': ' + body.startError : ''));
+    return body;
+  }
+  const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
+
+  // ---------- login ----------
+  function showLogin(msg) {
+    clearInterval(timer);
+    $('app').hidden = true; $('login').hidden = false; $('loginErr').textContent = msg || '';
+    fetch('/setup').then((r) => r.json()).then((b) => { $('setup').hidden = !!b.ready; }).catch(() => {});
+  }
+  $('loginForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    token = $('token').value.trim();
+    localStorage.setItem('trencher.token', token);
+    start();
+  });
+  $('logout').addEventListener('click', () => { localStorage.removeItem('trencher.token'); token = ''; showLogin(); });
+
+  // ---------- tabs ----------
+  const TABS = ['home', 'positions', 'activity', 'insights', 'settings'];
+  function showTab(name) {
+    if (!TABS.includes(name)) name = 'home';
+    for (const t of TABS) $('tab-' + t).hidden = t !== name;
+    document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+    window.scrollTo(0, 0);
+    if (name === 'settings') { loadSettings(); renderPush(); }
+    if (name === 'activity') renderActivity();
+  }
+  document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('readyCard').addEventListener('click', () => showTab('insights'));
+
+  // ---------- refresh ----------
+  async function refresh() {
+    try {
+      data = await api('/overview?range=' + range);
+      render();
+    } catch (e) {
+      if (e.message === 'unauthorized' || e.message === 'setup needed') return;
+      $('dot').className = 'dot off';
+      $('statusText').textContent = 'offline';
+    }
+  }
+  function start() {
+    if (!token) return showLogin();
+    $('login').hidden = true; $('app').hidden = false;
+    showTab((location.hash || '#home').slice(1));
+    refresh();
+    clearInterval(timer);
+    timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 10000);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && token && !$('app').hidden) refresh(); });
+
+  // Pull to refresh (top of the page, touch only).
+  let pullY = null;
+  window.addEventListener('touchstart', (e) => { pullY = window.scrollY <= 0 && !$('app').hidden ? e.touches[0].clientY : null; }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (pullY == null) return;
+    const d = e.touches[0].clientY - pullY;
+    $('ptr').style.height = Math.max(0, Math.min(56, d / 2.2)) + 'px';
+    $('ptr').textContent = d > 120 ? 'Release to refresh' : 'Pull to refresh';
+  }, { passive: true });
+  window.addEventListener('touchend', (e) => {
+    if (pullY == null) return;
+    const d = (e.changedTouches[0] ? e.changedTouches[0].clientY : 0) - pullY;
+    pullY = null;
+    if (d > 120) { $('ptr').textContent = 'Refreshing…'; refresh().finally(() => { $('ptr').style.height = '0'; }); }
+    else $('ptr').style.height = '0';
+  });
+
+  // ---------- render ----------
+  function render() {
+    const d = data, e = d.engine;
+    $('mode').textContent = d.mode === 'live' ? 'LIVE' : 'paper';
+    $('mode').className = 'pill' + (d.mode === 'live' ? ' live' : '');
+    const stale = !e.lastTickAt || Date.now() - e.lastTickAt > 90000;
+    $('dot').className = 'dot ' + (stale ? 'off' : 'on');
+    $('statusText').textContent = stale ? (d.started ? 'stalled' : 'starting…') : (e.gate.ok ? 'running' : 'paused') + ' · ' + ago(e.lastTickAt);
+    const n = d.positions.length;
+    $('posCount').hidden = n === 0; $('posCount').textContent = String(n);
+    renderHome(); renderPositions(); renderInsights();
+    if (!$('tab-activity').hidden) renderActivity();
+    if (!$('tab-settings').hidden) { renderControls(); renderAbout(); }
+  }
+
+  function renderHome() {
+    const d = data, e = d.engine, t = d.report.trades, sol = e.solUsd;
+    // Banners
+    const b = [];
+    const c = e.controls || {};
+    if (d.startError) b.push(['bad', 'Trader failed to start: ' + d.startError]);
+    if (c.killed) b.push(['bad', 'Kill switch engaged (' + (c.reason || 'operator') + '). Positions are being sold. Reset it in Settings to trade again.']);
+    else if (c.paused) b.push(['warn', 'Paused (' + (c.reason || 'operator') + '): no new entries; open positions are still managed.']);
+    else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + e.gate.reason]);
+    if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
+    if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC_URL makes the rug checks more complete.']);
+    $('banners').replaceChildren(...b.map(([k, msg]) => el('div', { class: 'banner ' + k }, msg)));
+    $('banners').hidden = b.length === 0;
+
+    // Hero
+    $('heroEquity').replaceChildren(fmt(e.equity, 3) + ' ', el('small', null, 'SOL'));
+    $('heroUsd').textContent = sol ? '≈ ' + usd(e.equity * sol) : '';
+    $('heroSub').textContent = 'Cash ' + fmt(e.cash, 3) + ' · in positions ' + fmt(e.exposure, 3) + ' SOL';
+    const start = d.startingSol;
+    const total = d.mode === 'paper' && start ? e.equity - start : null;
+    $('heroChips').replaceChildren(...[
+      chip('Today', e.pnlToday, sol),
+      chip('30 days', t.pnlSol, sol),
+      total != null ? chip('Since start', total, sol, (total / start) * 100) : null,
+    ].filter(Boolean));
+
+    // Equity chart
+    lineChart($('equityChart'), d.equity.map((p) => ({ x: p.at, y: p.equitySol })), {
+      height: 190, baseline: start && d.mode === 'paper' ? start : null,
+      fmtY: (y) => fmt(y, 3) + ' SOL', fmtX: (x) => new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+      empty: 'The curve fills in as the bot runs (a point every 5 minutes).',
+    });
+
+    // Market
+    const r = e.regime;
+    $('solPrice').textContent = sol ? 'SOL ' + usd(sol) + (r && isNum(r.sol1hPct) ? ' (' + signed(r.sol1hPct, 1, '%') + ' 1h)' : '') : '';
+    if (r) {
+      const label = r.state === 'normal' ? 'Normal' : r.state === 'caution' ? 'Caution · half size' : 'Risk-off · no entries';
+      const icon = r.state === 'normal' ? '<circle cx="7" cy="7" r="5" fill="currentColor"/>' : r.state === 'caution' ? '<path d="M7 1.5 13 12.5H1z" fill="currentColor"/>' : '<rect x="2" y="2" width="10" height="10" rx="1.5" fill="currentColor"/>';
+      const badge = el('span', { class: 'badge ' + r.state });
+      badge.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true">' + icon + '</svg>'; // static markup only
+      badge.append(label);
+      const why = r.reasons.length ? r.reasons.join(' · ') : (r.memeSamples ? 'Launch market median ' + signed((r.memeMedianX60 - 1) * 100, 0, '%') + ' after 1h (' + r.memeSamples + ' tokens)' : 'Learning the market from screened tokens…');
+      $('regime').replaceChildren(badge, el('div', { class: 'muted', style: 'font-size: 14px; padding-top: 4px' }, why));
+    } else $('regime').replaceChildren(el('span', { class: 'muted' }, 'Regime filter off'));
+
+    // Readiness
+    const rd = d.report.readiness, ok = rd.checks.filter((x) => x.ok).length;
+    $('readyCount').textContent = ok + ' / ' + rd.checks.length;
+    $('readyBar').style.width = (ok / rd.checks.length) * 100 + '%';
+    const next = rd.checks.find((x) => !x.ok);
+    $('readyText').textContent = rd.ready ? 'All checks pass. Live trading is justified at the smallest size.' : 'Next: ' + next.id.replace(/_/g, ' ') + ' (' + next.detail + ')';
+
+    // Stats
+    $('stats').replaceChildren(
+      stat('Win rate', t.closed ? t.winRatePct + '%' : '–', t.wins + ' of ' + t.closed + ' trades'),
+      stat('Profit factor', t.profitFactor == null ? '–' : String(t.profitFactor), 'wins ÷ losses'),
+      stat('Avg trade', t.closed ? signed(t.avgPnlPct, 1, '%') : '–', 'hold ' + t.avgHoldMinutes + ' min', tone(t.avgPnlPct)),
+      stat('Screened 24h', String(d.report.screenings24h.total), d.report.screenings24h.passed + ' passed all filters'),
+    );
+  }
+  function chip(label, sol, solUsd, pct) {
+    const txt = signed(sol, 4, ' SOL') + (isNum(pct) ? ' (' + signed(pct, 1, '%') + ')' : solUsd && isNum(sol) && sol !== 0 ? ' · ' + (sol > 0 ? '+' : MINUS) + usd(Math.abs(sol * solUsd)) : '');
+    return el('div', { class: 'chip num ' + tone(sol) }, el('span', null, label), txt);
+  }
+  const stat = (label, v, s, cls) => el('div', { class: 'card stat' }, el('div', { class: 'muted', style: 'font-size: 13px' }, label), el('div', { class: 'v num ' + (cls || '') }, v), el('div', { class: 's' }, s));
+
+  // ---------- charts ----------
+  function lineChart(box, pts, o) {
+    box.replaceChildren();
+    if (pts.length < 2) { box.append(el('div', { class: 'empty' }, o.empty || 'No data yet.')); return; }
+    const W = Math.max(240, box.clientWidth || 320), H = o.height || 160, padT = 14, padB = 22;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    if (o.baseline != null) ys.push(o.baseline);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
+    const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+    const x0 = xs[0], x1 = xs[xs.length - 1] === x0 ? x0 + 1 : xs[xs.length - 1];
+    const X = (x) => ((x - x0) / (x1 - x0)) * W, Y = (y) => padT + (1 - (y - lo) / (hi - lo)) * (H - padT - padB);
+    const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': 'Equity over time' });
+    // Recessive grid: 3 lines with labels.
+    for (let i = 0; i <= 2; i++) {
+      const v = lo + ((hi - lo) * i) / 2, y = Y(v);
+      svg.append(svgEl('line', { x1: 0, x2: W, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1 }));
+      const t = svgEl('text', { x: W, y: y - 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--ink-2)' }); t.textContent = fmt(v, 2); svg.append(t);
+    }
+    if (o.baseline != null) svg.append(svgEl('line', { x1: 0, x2: W, y1: Y(o.baseline), y2: Y(o.baseline), stroke: 'var(--ink-2)', 'stroke-width': 1, 'stroke-dasharray': '3 4' }));
+    const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join(' ');
+    svg.append(svgEl('path', { d: line + ' L' + W + ' ' + (H - padB) + ' L0 ' + (H - padB) + ' Z', fill: 'var(--series-fill)' }));
+    svg.append(svgEl('path', { d: line, fill: 'none', stroke: 'var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    const last = pts[pts.length - 1];
+    svg.append(svgEl('circle', { cx: X(last.x), cy: Y(last.y), r: 4, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2 }));
+    for (const [x, anchor] of [[x0, 'start'], [x1, 'end']]) {
+      const t = svgEl('text', { x: X(x), y: H - 4, 'text-anchor': anchor, 'font-size': 11, fill: 'var(--ink-2)' });
+      t.textContent = new Date(x).toLocaleString(undefined, x1 - x0 > 86400000 * 1.5 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+      svg.append(t);
+    }
+    // Scrub: crosshair + tooltip (touch drag or mouse hover).
+    const cross = svgEl('line', { y1: padT, y2: H - padB, stroke: 'var(--ink-2)', 'stroke-width': 1, visibility: 'hidden' });
+    const dot = svgEl('circle', { r: 5, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' });
+    svg.append(cross, dot);
+    const tip = el('div', { class: 'tip num', hidden: true });
+    box.append(svg, tip);
+    const move = (clientX) => {
+      const r = svg.getBoundingClientRect(), x = ((clientX - r.left) / r.width) * W;
+      let best = 0;
+      for (let i = 1; i < pts.length; i++) if (Math.abs(X(pts[i].x) - x) < Math.abs(X(pts[best].x) - x)) best = i;
+      const p = pts[best], px = X(p.x);
+      cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', px); dot.setAttribute('cy', Y(p.y)); dot.setAttribute('visibility', 'visible');
+      tip.hidden = false; tip.textContent = o.fmtY(p.y) + ' · ' + o.fmtX(p.x);
+      tip.style.left = Math.min(Math.max((px / W) * r.width, 70), r.width - 70) + 'px';
+    };
+    const hide = () => { cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+    box.onpointermove = (ev) => move(ev.clientX);
+    box.onpointerdown = (ev) => move(ev.clientX);
+    box.onpointerleave = hide;
+    box.onpointerup = (ev) => { if (ev.pointerType !== 'mouse') setTimeout(hide, 1200); };
+  }
+
+  function sparkline(marks, entryLine) {
+    const W = 300, H = 46;
+    const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, preserveAspectRatio: 'none', 'aria-hidden': 'true', style: 'width: 100%; display: block' });
+    if (marks.length < 2) return svg;
+    const ys = marks.map((m) => m.mult).concat([entryLine]);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    if (hi - lo < 1e-6) { lo -= 0.05; hi += 0.05; }
+    const x0 = marks[0].at, x1 = marks[marks.length - 1].at;
+    const X = (x) => ((x - x0) / Math.max(1, x1 - x0)) * W, Y = (y) => 4 + (1 - (y - lo) / (hi - lo)) * (H - 8);
+    svg.append(svgEl('line', { x1: 0, x2: W, y1: Y(entryLine), y2: Y(entryLine), stroke: 'var(--ink-2)', 'stroke-width': 1, 'stroke-dasharray': '3 4', 'vector-effect': 'non-scaling-stroke' }));
+    svg.append(svgEl('path', { d: marks.map((m, i) => (i ? 'L' : 'M') + X(m.at).toFixed(1) + ' ' + Y(m.mult).toFixed(1)).join(' '), fill: 'none', stroke: 'var(--series)', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' }));
+    return svg;
+  }
+
+  // ---------- positions ----------
+  function renderPositions() {
+    const d = data, ps = d.positions, sol = d.engine.solUsd;
+    const val = ps.reduce((s, p) => s + p.lastValueSol, 0);
+    const cost = ps.reduce((s, p) => s + basisOf(p), 0);
+    $('posSummary').replaceChildren(el('div', { class: 'spread' },
+      el('div', null, el('div', { class: 'muted', style: 'font-size: 13px' }, ps.length + ' open position' + (ps.length === 1 ? '' : 's')), el('div', { class: 'num', style: 'font-weight: 700; font-size: 18px' }, fmt(val, 3) + ' SOL' + (sol ? '  ' : ''), sol ? el('span', { class: 'muted', style: 'font-size: 14px; font-weight: 500' }, usd(val * sol)) : null)),
+      el('div', { class: 'num ' + tone(val - cost), style: 'font-weight: 700' }, cost > 0 ? signed(((val - cost) / cost) * 100, 1, '%') : '')));
+    if (ps.length === 0) {
+      $('positions').replaceChildren(el('div', { class: 'card empty' }, 'No open positions. The bot buys only tokens that pass every rug filter, so quiet stretches are normal.'));
+      return;
+    }
+    $('positions').replaceChildren(...ps.map((p) => {
+      const move = (p.lastMultiple - 1) * 100;
+      const marks = p.marks || [];
+      return el('div', { class: 'card pos' },
+        el('div', { class: 'head' }, avatar(p.symbol, p.state.imageUrl),
+          el('div', { class: 'main' }, el('div', { class: 'sym' }, p.symbol), el('div', { class: 'muted', style: 'font-size: 13px' }, 'held ' + ago(p.openedAt) + (p.state.breakeven ? ' · stop at entry' : ''))),
+          el('div', { class: 'val' }, el('div', { class: 't num' }, fmt(p.lastValueSol, 4), el('span', { class: 'muted', style: 'font-size: 13px; font-weight: 600' }, ' SOL')), el('div', { class: 'num ' + tone(move), style: 'font-weight: 600; font-size: 14px' }, signed(move, 1, '%')))),
+        el('div', { class: 'spark' }, marks.length > 1 ? sparkline(marks, 1) : el('div', { class: 'muted', style: 'font-size: 12px; padding: 14px 0' }, 'Price path appears after a minute or two.')),
+        el('div', { class: 'facts' },
+          el('div', null, 'Cost', el('b', null, fmt(basisOf(p), 3))),
+          el('div', null, 'Peak', el('b', { class: tone(p.peakMultiple - 1) }, signed((p.peakMultiple - 1) * 100, 0, '%'))),
+          el('div', null, 'Take-profits', el('b', null, String(p.state.tpFilled))),
+          el('div', null, 'Liquidity', el('b', null, compactUsd(p.state.lastLiquidityUsd)))),
+        el('div', { class: 'actions' },
+          el('a', { class: 'btn', href: 'https://dexscreener.com/solana/' + encodeURIComponent(p.mint), target: '_blank', rel: 'noopener noreferrer', style: 'flex: 1' }, 'Chart'),
+          el('button', { class: 'btn danger', style: 'flex: 1', onclick: () => sell(p) }, 'Sell all')));
+    }));
+  }
+  const basisOf = (p) => p.costSol * Number(BigInt(p.tokensHeld) * 1000000n / (BigInt(p.tokensBought) || 1n)) / 1e6;
+  async function sell(p) {
+    if (!(await confirmSheet('Sell all ' + p.symbol + '?', 'Sells the whole position now at the market price (' + fmt(p.lastValueSol, 4) + ' SOL at the last mark).', 'Sell all', true))) return;
+    try { await post('/control', { action: 'sell', mint: p.mint }); toast('Sold ' + p.symbol); refresh(); } catch (e) { toast(e.message); }
+  }
+
+  // ---------- activity ----------
+  document.querySelectorAll('#actSeg button').forEach((b) => b.addEventListener('click', () => {
+    actView = b.dataset.view;
+    document.querySelectorAll('#actSeg button').forEach((x) => x.classList.toggle('on', x === b));
+    renderActivity();
+  }));
+  async function renderActivity() {
+    const box = $('activity');
+    if (!data) return;
+    if (actView === 'trades') {
+      const ts = data.trades;
+      if (!ts.length) return box.replaceChildren(el('div', { class: 'empty' }, 'No closed trades yet.'));
+      box.replaceChildren(...ts.map((t) => el('div', { class: 'item' }, avatar(t.symbol, t.imageUrl),
+        el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol), el('div', { class: 'sub' }, t.reason)),
+        el('div', { class: 'end' }, el('div', { class: 't ' + tone(t.pnlSol) }, signed(t.pnlSol, 4)), el('div', { class: 'sub num' }, signed(t.pnlPct, 1, '%') + ' · ' + ago(t.closedAt))))));
+    } else if (actView === 'decisions') {
+      try {
+        const ds = await api('/decisions?limit=40');
+        if (!ds.length) return box.replaceChildren(el('div', { class: 'empty' }, 'No decisions yet. Tokens must pass every filter before the strategy sees them.'));
+        box.replaceChildren(...ds.map((x) => el('div', { class: 'item', style: 'align-items: flex-start' },
+          el('span', { class: 'badge ' + (x.action === 'buy' ? 'normal' : ''), style: 'min-width: 52px; justify-content: center; background: var(--surface-2)' }, x.action),
+          el('div', { class: 'main' }, el('div', { class: 't' }, (x.symbol || short(x.mint)) + '  ', el('span', { class: 'muted num', style: 'font-weight: 500' }, 'conviction ' + fmt(x.conviction, 2))),
+            el('div', { class: 'sub', style: 'white-space: normal' }, x.rationale || '')),
+          el('div', { class: 'end sub' }, ago(x.at)))));
+      } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
+    } else {
+      try {
+        const logs = await api('/logs?limit=200');
+        const pre = el('div', { class: 'logs' });
+        for (const l of logs.slice().reverse()) {
+          const line = new Date(l.at || Date.now()).toLocaleTimeString() + ' ' + (l.msg || '') + (l.meta ? ' ' + JSON.stringify(l.meta) : '');
+          pre.append(el('div', { class: l.level === 'warn' || l.level === 'error' ? 'w' : '' }, line));
+        }
+        box.replaceChildren(pre);
+      } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
+    }
+  }
+
+  // ---------- insights ----------
+  function renderInsights() {
+    const r = data.report, t = r.trades, rd = r.readiness;
+    $('readyPill').textContent = rd.ready ? 'ready' : 'not ready';
+    $('readyPill').className = 'right ' + (rd.ready ? 'good' : 'muted');
+    $('checklist').replaceChildren(...rd.checks.map((c) => el('div', { class: 'check' },
+      el('div', { class: 'ic ' + (c.ok ? 'ok' : 'no'), 'aria-label': c.ok ? 'pass' : 'not yet' }, c.ok ? '✓' : '·'),
+      el('div', null, el('div', { class: 't' }, c.id.replace(/_/g, ' ')), el('div', { class: 'd' }, c.detail)))));
+    const kv = (k, v, cls) => el('tr', null, el('td', null, k), el('td', { class: 'r ' + (cls || '') }, v));
+    $('perf').replaceChildren(el('table', { class: 'tbl' }, el('tbody', null,
+      kv('Closed trades', String(t.closed)), kv('Net PnL', signed(t.pnlSol, 4, ' SOL'), tone(t.pnlSol)),
+      kv('Average / median', signed(t.avgPnlPct, 1, '%') + ' / ' + signed(t.medianPnlPct, 1, '%')),
+      kv('Best / worst', signed(t.bestPct, 1, '%') + ' / ' + signed(t.worstPct, 1, '%')),
+      kv('Max drawdown', fmt(t.maxDrawdownSol, 4) + ' SOL'), kv('Without best trade', signed(t.pnlExBestSol, 4, ' SOL'), tone(t.pnlExBestSol)),
+      kv('Average hold', t.avgHoldMinutes + ' min'))));
+    const maxN = Math.max(1, ...t.byExitReason.map((x) => x.n));
+    $('exits').replaceChildren(t.byExitReason.length ? el('table', { class: 'tbl' }, el('tbody', null, ...t.byExitReason.map((x) => el('tr', null,
+      el('td', { style: 'width: 42%' }, x.reason), el('td', { style: 'width: 30%' }, el('div', { class: 'hbar', style: 'width: ' + (x.n / maxN) * 100 + '%' })),
+      el('td', { class: 'r' }, String(x.n)), el('td', { class: 'r ' + tone(x.pnlSol) }, signed(x.pnlSol, 3)))))) : el('div', { class: 'empty' }, 'No exits yet.'));
+    const g = r.shadow, pct = (x) => (x == null ? '–' : x + '%'), mult = (x) => (x == null ? '–' : signed((x - 1) * 100, 0, '%'));
+    $('shadow').replaceChildren(el('table', { class: 'tbl' },
+      el('thead', null, el('tr', null, el('th', null, ''), el('th', { class: 'r' }, 'Tokens'), el('th', { class: 'r' }, 'Rugged'), el('th', { class: 'r' }, '1h'), el('th', { class: 'r' }, 'Hit 2x'))),
+      el('tbody', null, ...[['Passed', g.passed], ['Rejected', g.rejected], ['All', g.all]].map(([n, x]) => el('tr', null,
+        el('td', null, n), el('td', { class: 'r' }, String(x.n)), el('td', { class: 'r' }, pct(x.rugRatePct)), el('td', { class: 'r' }, mult(x.medianX60)), el('td', { class: 'r' }, pct(x.hit100Pct)))))));
+    $('filters').replaceChildren(r.filters.length ? el('table', { class: 'tbl' },
+      el('thead', null, el('tr', null, el('th', null, 'Filter'), el('th', { class: 'r' }, 'Rejected'), el('th', { class: 'r' }, 'Rugged'), el('th', { class: 'r' }, 'Missed 2x'))),
+      el('tbody', null, ...r.filters.map((f) => el('tr', null, el('td', null, f.id.replace(/_/g, ' ')), el('td', { class: 'r' }, String(f.rejected)), el('td', { class: 'r' }, pct(f.rugRatePct)), el('td', { class: 'r' }, pct(f.missedWinnersPct))))))
+      : el('div', { class: 'empty' }, 'No rejections tracked yet.'));
+    const ds = data.discovery;
+    const rows = Object.entries(ds.sources).map(([k, v]) => [k, v.connected, v.events]);
+    if (ds.rugFeed) rows.push(['rug feed', ds.rugFeed.connected, ds.rugFeed.events]);
+    $('sources').replaceChildren(el('table', { class: 'tbl' }, el('tbody', null, ...rows.map(([k, up, n]) => el('tr', null,
+      el('td', null, el('span', { class: 'dot ' + (up ? 'on' : 'off'), style: 'display: inline-block; margin-right: 8px' }), k),
+      el('td', null, up ? 'connected' : 'down'), el('td', { class: 'r' }, n + ' events'))))),
+      el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, 'Launches ' + ds.launches + ' · graduations ' + ds.graduations + ' · watchlist ' + ds.watchlist.total + ' · known rugs ' + ds.rugsKnown));
+  }
+
+  // ---------- settings ----------
+  async function loadSettings() {
+    try { settingsList = await api('/settings'); settingsDraft = null; renderSettings(); } catch (e) { $('settings').replaceChildren(el('div', { class: 'empty' }, e.message)); }
+    renderControls(); renderAbout();
+  }
+  function renderSettings() {
+    if (!settingsList) return;
+    const draft = settingsDraft || {};
+    $('settings').replaceChildren(...settingsList.map((s) => {
+      const value = s.key in draft ? draft[s.key] : s.value;
+      const dec = s.step < 1 ? String(s.step).split('.')[1].length : 0;
+      const input = el('input', { type: 'text', inputmode: 'decimal', value: value.toFixed(dec), 'aria-label': s.label });
+      const set = (v) => { v = Math.min(s.max, Math.max(s.min, Math.round(v / s.step) * s.step)); settingsDraft = { ...(settingsDraft || {}), [s.key]: +v.toFixed(dec) }; renderSettings(); };
+      input.addEventListener('change', () => { const v = Number(input.value); if (isFinite(v)) set(v); else renderSettings(); });
+      return el('div', { class: 'setting' }, el('div', { class: 'spread' },
+        el('div', null, el('div', { style: 'font-weight: 600' }, s.label, s.unit ? el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + s.unit) : null, s.overridden || s.key in draft ? el('span', { class: 'tag' }, s.key in draft ? 'EDITED' : 'CUSTOM') : null)),
+        el('div', { class: 'stepper' }, el('button', { 'aria-label': 'decrease', onclick: () => set(value - s.step) }, MINUS), input, el('button', { 'aria-label': 'increase', onclick: () => set(value + s.step) }, '+'))),
+        el('div', { class: 'help' }, s.help + ' Default ' + s.default + (s.unit ? ' ' + s.unit : '') + '.'));
+    }));
+    $('saveBar').hidden = !settingsDraft || Object.keys(settingsDraft).length === 0;
+  }
+  $('saveSettings').addEventListener('click', async () => {
+    try { settingsList = await post('/settings', { changes: settingsDraft }); settingsDraft = null; renderSettings(); toast('Settings saved'); refresh(); } catch (e) { toast(e.message); }
+  });
+  $('discardSettings').addEventListener('click', () => { settingsDraft = null; renderSettings(); });
+  $('resetSettings').addEventListener('click', async () => {
+    if (!(await confirmSheet('Reset risk settings?', 'Every setting goes back to the value in wrangler.toml.', 'Reset to defaults'))) return;
+    try { settingsList = await post('/settings', { reset: true }); settingsDraft = null; renderSettings(); toast('Back to defaults'); } catch (e) { toast(e.message); }
+  });
+
+  function renderControls() {
+    if (!data) return;
+    const c = data.engine.controls || {};
+    $('ctlState').textContent = c.killed ? 'killed' : c.paused ? 'paused' : 'active';
+    $('ctlState').className = 'right ' + (c.killed ? 'bad' : c.paused ? 'warn' : 'good');
+  }
+  document.querySelectorAll('[data-ctl]').forEach((b) => b.addEventListener('click', async () => {
+    const action = b.dataset.ctl;
+    if (action === 'kill' && !(await confirmSheet('Kill switch', 'Stops all new entries and sells every open position right now.', 'Kill and sell everything', true))) return;
+    if (action === 'pause' && !(await confirmSheet('Pause entries?', 'No new positions until you resume. Open positions keep being managed (stops, take-profits).', 'Pause'))) return;
+    try { await post('/control', { action, reason: 'app' }); toast(action === 'kill' ? 'Kill switch engaged' : action[0].toUpperCase() + action.slice(1) + 'd'); refresh(); } catch (e) { toast(e.message); }
+  }));
+
+  function renderAbout() {
+    if (!data) return;
+    const e = data.engine;
+    const row = (k, v) => el('div', { class: 'item' }, el('div', { class: 'main' }, el('div', { class: 'sub' }, k)), el('div', { class: 'end num' }, v));
+    $('about').replaceChildren(...[row('Mode', data.mode), row('Strategy', e.strategy), data.wallet ? row('Wallet', short(data.wallet)) : null,
+      row('Engine ticks', String(e.ticks)), row('Pre-buy checks refused', String(e.preBuyBlocked || 0)), row('Push devices', String(data.push.subscriptions))].filter(Boolean));
+  }
+
+  // ---------- install + push ----------
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  $('installCard').hidden = standalone || !isIOS;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+  const b64ToBytes = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+  async function currentSub() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+    const reg = await navigator.serviceWorker.ready;
+    return reg.pushManager.getSubscription();
+  }
+  async function renderPush() {
+    const text = $('pushText'), btns = $('pushButtons');
+    const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    if (!supported) {
+      text.textContent = isIOS && !standalone ? 'Add trencher to your Home Screen first (see above), then open it from there to turn on notifications.' : 'This browser does not support web notifications.';
+      btns.replaceChildren();
+      return;
+    }
+    const sub = await currentSub().catch(() => null);
+    if (Notification.permission === 'denied') {
+      text.textContent = 'Notifications are blocked. Turn them on in iOS Settings → Notifications → trencher.';
+      btns.replaceChildren();
+    } else if (sub) {
+      text.textContent = 'On for this device. You get an alert for every trade, rug exit, and anything that stops new entries.';
+      btns.replaceChildren(el('button', { class: 'btn', onclick: testPush }, 'Send test'), el('button', { class: 'btn danger', onclick: disablePush }, 'Turn off'));
+    } else {
+      text.textContent = 'Get a notification for every trade, rug exit and kill-switch event, even when the app is closed.';
+      btns.replaceChildren(el('button', { class: 'btn primary', style: 'grid-column: 1 / -1', onclick: enablePush }, 'Enable notifications'));
+    }
+  }
+  async function enablePush() {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Permission not granted'); return renderPush(); }
+      const { publicKey } = await api('/push/key');
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+      await post('/push/subscribe', { subscription: sub.toJSON(), label: isIOS ? 'iPhone' : navigator.platform });
+      toast('Notifications on');
+      await testPush();
+    } catch (e) { toast('Could not enable: ' + e.message); }
+    renderPush();
+  }
+  async function testPush() {
+    try { const r = await post('/push/test'); toast(r.delivered ? 'Test sent: check your notifications' : 'No device received it'); } catch (e) { toast(e.message); }
+  }
+  async function disablePush() {
+    try { const sub = await currentSub(); if (sub) { await post('/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); } toast('Notifications off'); } catch (e) { toast(e.message); }
+    renderPush();
+  }
+
+  // ---------- range ----------
+  document.querySelectorAll('#rangeSeg button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.range === range);
+    b.addEventListener('click', () => {
+      range = b.dataset.range; localStorage.setItem('trencher.range', range);
+      document.querySelectorAll('#rangeSeg button').forEach((x) => x.classList.toggle('on', x === b));
+      refresh();
+    });
+  });
+  window.addEventListener('resize', () => { if (data) renderHome(); });
+
+  start();
+})();
+</script>
+</body>
+</html>

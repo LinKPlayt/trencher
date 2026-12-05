@@ -29,12 +29,19 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
   - `MAX_ENTRIES_PER_DAY` is reached
   - a losing-streak cooldown is running (`LOSS_STREAK_LIMIT` losses in a row → `LOSS_STREAK_COOLDOWN_MINUTES`)
   - `MAX_EXPOSURE_SOL` or the balance leaves no room for a minimum-size entry
+- **Market regime** (`REGIME_FILTER`): meme coins trade with SOL and with the launch market as a whole, so the bot checks the backdrop before every entry.
+  - **Risk-off, no entries:** SOL fell at least `REGIME_SOL_RISKOFF_PCT` (6%) in the last hour.
+  - **Caution, half size:** SOL fell at least `REGIME_SOL_CAUTION_PCT` (3%) in the last hour; or the median 60-minute return of tokens screened in the last 6 hours is below `REGIME_COLD_MEDIAN_X60` (0.8x, at least 10 samples); or 60% or more of them rugged.
+  - SOL/USD comes from Jupiter's free price API, once a minute. If it is unavailable, the SOL checks are skipped (other checks still apply).
+  - Open positions are always managed. A push alert fires when the market enters and leaves risk-off. The app shows the current state and reasons.
 - **Sizing:** `POSITION_SIZE_SOL × (0.5 + conviction)` when `SIZE_BY_CONVICTION=true`. That gives 0.5x to 1.5x, capped by remaining exposure and by cash minus a 0.01 SOL reserve. In live mode, `LIVE_MAX_TRADE_SOL` and the compiled-in `HARD_LIMITS` cap it further.
 - **On-chain pre-buy check** (`ONCHAIN_PREBUY_CHECK`): reads the mint account over RPC immediately before the swap.
   - It refuses the buy on any of these: a live mint or freeze authority, a permanent delegate, an active transfer hook, a non-transferable or pausable token, new accounts frozen by default, or a transfer fee.
   - This catches anything that changed since RugCheck indexed the token.
   - If the RPC call fails, the buy is refused, but the token stays on the watchlist.
 - After a full exit, a token can't be re-bought for 6 hours. A rugged token is never re-bought.
+
+- **In-app settings:** the size, position, exposure, loss-limit, stop, trailing, max-hold and liquidity-drop settings can be changed from the iPhone app within fixed bounds. They are stored in the database and override the deployed config. See [DEPLOY.md](DEPLOY.md#changing-settings).
 
 ## Exits
 

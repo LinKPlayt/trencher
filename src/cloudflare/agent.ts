@@ -10,6 +10,7 @@ import type { DurableObjectState, Env } from './types.js';
 import { cfWebSocketFactory } from './websocket.js';
 
 const LOG_BUFFER = 400;
+const rangeMs = (r: string) => ({ '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, all: 3650 * 86_400_000 })[r] ?? 86_400_000;
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)), {
     status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
@@ -79,6 +80,27 @@ export class TraderAgent {
     }
   }
 
+  /** Everything the app's home screen needs, in one round trip (phones on cellular hate waterfalls). */
+  private overview(app: App, range: string) {
+    const positions = app.portfolio.positions;
+    const marks = app.history.marksFor(positions.map((p) => p.id));
+    return {
+      engine: app.engine.status(),
+      started: this.started,
+      startError: this.startError,
+      mode: app.config.mode,
+      wallet: app.live?.address,
+      positions: positions.map((p) => ({ ...p, marks: marks[p.id] ?? [] })),
+      trades: app.portfolio.closedTrades(30),
+      report: buildReport(this.sql, app.config.mode, Date.now(), 30 * 86_400_000),
+      equity: app.history.equity(app.config.mode, rangeMs(range)),
+      discovery: app.discovery.hub.stats(),
+      rpc: { calls: app.discovery.rpc.calls, rateLimited: app.discovery.rpc.rateLimited },
+      push: { subscriptions: app.push.count },
+      startingSol: app.config.wallet.paperStartingSol,
+    };
+  }
+
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/api/, '');
@@ -108,7 +130,39 @@ export class TraderAgent {
         case '/decisions': return json(this.sql.all('SELECT * FROM decisions ORDER BY at DESC LIMIT ?', limit));
         case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd FROM screenings ORDER BY at DESC LIMIT ?', limit));
         case '/logs': return json(this.logs.slice(-limit));
+        case '/overview': return json(this.overview(app, url.searchParams.get('range') ?? '24h'));
+        case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
+        case '/marks': return json(app.history.marks(Number(url.searchParams.get('id'))));
+        case '/settings': return json(app.overrides.list());
+        case '/push/key': return json({ publicKey: (await app.push.vapid()).publicKey, subscriptions: app.push.count });
       }
+    }
+
+    if (req.method === 'POST' && path.startsWith('/push/')) {
+      const body = (await req.json().catch(() => ({}))) as { subscription?: unknown; label?: string; endpoint?: string };
+      try {
+        switch (path) {
+          case '/push/subscribe': {
+            const origin = req.headers.get('x-app-origin') ?? 'https://trencher.invalid';
+            app.push.subscribe(body.subscription as never, body.label, origin);
+            return json({ ok: true, subscriptions: app.push.count });
+          }
+          case '/push/unsubscribe': if (body.endpoint) app.push.unsubscribe(body.endpoint); return json({ ok: true, subscriptions: app.push.count });
+          case '/push/test': {
+            const delivered = await app.push.send({ title: 'trencher', body: 'Notifications are working. You will hear about trades and anything that needs you.', tag: 'test', url: '/' });
+            return json({ ok: delivered > 0, delivered, subscriptions: app.push.count });
+          }
+        }
+      } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/settings') {
+      const body = (await req.json().catch(() => ({}))) as { changes?: Record<string, unknown>; reset?: boolean };
+      try {
+        const list = body.reset ? app.overrides.reset() : app.overrides.update(body.changes ?? {});
+        log.warn('settings changed from the app', { changes: body.reset ? 'reset to defaults' : body.changes });
+        return json(list);
+      } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
     if (req.method === 'POST' && path === '/control') {

@@ -57,6 +57,13 @@ const schema = z.object({
   /** Exit if pool liquidity falls this much below its level at entry (LP pull in progress). 0 = off. */
   LIQUIDITY_DROP_EXIT_PCT: num(35),
 
+  // ---- Market regime ----
+  /** Halve size / stop entries when SOL dumps or the launch market goes cold. */
+  REGIME_FILTER: bool(true),
+  REGIME_SOL_CAUTION_PCT: num(3),
+  REGIME_SOL_RISKOFF_PCT: num(6),
+  REGIME_COLD_MEDIAN_X60: num(0.8),
+
   // ---- Safety filters ----
   MIN_LIQUIDITY_USD: num(10_000),
   MIN_TOKEN_AGE_MINUTES: num(10),
@@ -185,6 +192,12 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       staleAfterMinutes: p.STALE_AFTER_MINUTES,
       staleMaxMovePct: p.STALE_MAX_MOVE_PCT,
       liquidityDropExitPct: p.LIQUIDITY_DROP_EXIT_PCT,
+    },
+    regime: {
+      enabled: p.REGIME_FILTER,
+      solCautionPct: p.REGIME_SOL_CAUTION_PCT,
+      solRiskOffPct: p.REGIME_SOL_RISKOFF_PCT,
+      coldMedianX60: p.REGIME_COLD_MEDIAN_X60,
     },
     safety: {
       minLiquidityUsd: p.MIN_LIQUIDITY_USD,

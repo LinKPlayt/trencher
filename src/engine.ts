@@ -9,9 +9,12 @@ import type { DiscoveryHub } from './discovery/hub.js';
 import type { WatchEntry } from './discovery/watchlist.js';
 import { withCreatorIntel } from './discovery/launchInfo.js';
 import type { Executor } from './execution/executor.js';
+import type { SolPrice } from './data/solPrice.js';
+import type { History } from './journal/history.js';
 import type { Journal, OutcomeTracker } from './journal/journal.js';
 import { log } from './logger.js';
 import type { ClosedTrade, Portfolio, Position } from './portfolio/portfolio.js';
+import type { MarketRegime, Regime } from './risk/regime.js';
 import { fractionOf, type RiskManager } from './risk/riskManager.js';
 import { failures } from './safety/index.js';
 import { preScreen, screenToken, type ScreenResult } from './safety/screener.js';
@@ -40,6 +43,11 @@ export interface EngineDeps {
   preBuyCheck?: (mint: string) => Promise<string[]>;
   /** Push notifications (trades, rug exits, gate closing). */
   alert?: (level: AlertLevel, text: string) => void;
+  /** Equity curve and position price paths for the app. */
+  history?: History;
+  solPrice?: SolPrice;
+  /** Market-regime gate (SOL crash / cold launch market). */
+  regime?: MarketRegime;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -69,6 +77,8 @@ export interface EngineStatus {
   gate: { ok: boolean; reason: string };
   /** Buys refused by the last-moment on-chain check. */
   preBuyBlocked: number;
+  regime?: Regime;
+  solUsd: number | null;
 }
 
 export class Engine {
@@ -80,6 +90,7 @@ export class Engine {
   private selling = new Set<string>();
   private fetchPairs: (mints: string[]) => Promise<Map<string, DsPair[]>>;
   private lastGateReason = '';
+  private lastRegime: Regime['state'] = 'normal';
   private preBuyBlocked = 0;
 
   constructor(private d: EngineDeps) {
@@ -115,14 +126,26 @@ export class Engine {
     if (this.d.reconcile && this.ticks % RECONCILE_EVERY_TICKS === 1) {
       try { await this.d.reconcile(); } catch (err) { log.warn('reconcile failed', { err: String(err) }); }
     }
+    await this.d.solPrice?.refresh();
     await this.manageOpenPositions();
-    if (this.ticks % OUTCOMES_EVERY_TICKS === 1) await this.d.outcomes?.run();
+    this.recordEquity();
+    if (this.ticks % OUTCOMES_EVERY_TICKS === 1) {
+      await this.d.outcomes?.run();
+      if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) this.d.history?.prune();
+    }
     if (this.ticks % STATUS_EVERY_TICKS === 1) this.logStatus();
 
     const gate = this.d.risk.canOpen(this.d.portfolio);
     this.watchGate(gate);
     if (!gate.ok) {
       log.debug(`not opening new positions: ${gate.reason}`, this.summary());
+      return;
+    }
+
+    const regime = this.d.regime?.current();
+    if (regime) this.watchRegime(regime);
+    if (regime?.state === 'risk-off') {
+      log.debug(`not opening new positions: market risk-off (${regime.reasons.join('; ')})`);
       return;
     }
 
@@ -137,8 +160,8 @@ export class Engine {
     for (const pick of buys) {
       const g = this.d.risk.canOpen(pf);
       if (!g.ok) { log.info(`skip ${pick.symbol}: ${g.reason}`); break; }
-      const size = this.d.risk.positionSize(pf, pick.conviction);
-      if (size <= 0) break;
+      const size = +(this.d.risk.positionSize(pf, pick.conviction) * (regime?.sizeMult ?? 1)).toFixed(4);
+      if (size < 0.005) break;
       if (await this.enter(pick, size, byMint.get(pick.mint))) entered++;
     }
     log.info('tick done', { passed: candidates.length, buys: buys.length, entered, ...this.summary() });
@@ -232,6 +255,19 @@ export class Engine {
     this.lastGateReason = key;
   }
 
+  private watchRegime(r: Regime) {
+    if (r.state === this.lastRegime) return;
+    if (r.state === 'risk-off') this.alert('warn', `Market risk-off, entries paused: ${r.reasons.join('; ')}`);
+    else if (this.lastRegime === 'risk-off') this.alert('warn', `Market back to ${r.state}, entries allowed${r.state === 'caution' ? ' at half size' : ''}`);
+    log.info(`market regime ${this.lastRegime} -> ${r.state}`, { reasons: r.reasons });
+    this.lastRegime = r.state;
+  }
+
+  private recordEquity(force = false) {
+    const pf = this.d.portfolio;
+    this.d.history?.recordEquity(pf.mode, { equitySol: pf.equitySol(), cashSol: pf.cashSol, exposureSol: pf.exposureSol(), solUsd: this.d.solPrice?.usd ?? null }, Date.now(), force);
+  }
+
   private alert(level: AlertLevel, text: string) {
     try { this.d.alert?.(level, text); } catch { /* alerts must never break trading */ }
   }
@@ -256,9 +292,10 @@ export class Engine {
       this.d.portfolio.open({
         mint, symbol, tokensRaw: fill.tokenAmountRaw, costSol: fill.solSpent, strategy: this.d.strategy.name,
         conviction: pick.conviction, route: fill.route, signature: fill.signature, reason: pick.rationale,
-        state: { entryLiquidityUsd: m?.liquidityUsd, entryPriceUsd: m?.priceUsd },
+        state: { entryLiquidityUsd: m?.liquidityUsd, entryPriceUsd: m?.priceUsd, imageUrl: m?.imageUrl },
       });
       this.d.hub.watchlist.drop(mint, 'bought');
+      this.recordEquity(true);
       log.info(`BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL`, { mint, conviction: +pick.conviction.toFixed(2), route: fill.route, sig: fill.signature, why: pick.rationale });
       this.alert('trade', `BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL (conviction ${pick.conviction.toFixed(2)}) - ${pick.rationale.slice(0, 200)}`);
       return true;
@@ -286,6 +323,8 @@ export class Engine {
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
         if (p.state.valuationFailures) pf.updateState(p.mint, { valuationFailures: 0 });
         pf.mark(p.mint, value);
+        const marked = pf.get(p.mint);
+        if (marked) this.d.history?.recordMark(marked.id, marked.lastMultiple, value);
         const action = this.d.risk.exitAction(pf.get(p.mint)!, value, { liquidityUsd: market?.liquidityUsd, priceUsd: market?.priceUsd });
         if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
@@ -318,6 +357,7 @@ export class Engine {
       if (closed) {
         // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
         if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
+        this.recordEquity(true);
         log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +closed.pnlSol.toFixed(4), pnlPct: +closed.pnlPct.toFixed(1), sig: fill.signature });
         const sign = closed.pnlSol >= 0 ? '+' : '';
         this.alert(/rug|liquidity/.test(reason) ? 'warn' : 'trade', `SELL ${p.symbol}: ${reason} | ${sign}${closed.pnlSol.toFixed(4)} SOL (${sign}${closed.pnlPct.toFixed(1)}%)`);
@@ -353,6 +393,8 @@ export class Engine {
       controls: this.d.controls?.state(),
       gate: this.d.risk.canOpen(this.d.portfolio),
       preBuyBlocked: this.preBuyBlocked,
+      regime: this.d.regime?.current(),
+      solUsd: this.d.solPrice?.usd ?? null,
     };
   }
 

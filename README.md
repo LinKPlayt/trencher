@@ -7,7 +7,7 @@ An autonomous Solana meme-coin trading bot. It:
 - manages each position with a stop loss, partial take-profits, a break-even stop, a trailing stop, and an exit when liquidity is pulled
 - journals everything, so you can measure whether it actually makes money before real SOL is at risk
 
-It runs locally under Node, or fully on **Cloudflare**: a Worker plus a Durable Object, with a web dashboard.
+It runs locally under Node, or fully on **Cloudflare**: a Worker plus a Durable Object, with an **iPhone app** (an installable web app with push notifications, no App Store needed).
 
 > **Status:** feature-complete for paper trading, with live execution behind explicit guard rails. **Default is paper mode:** real market data and real Jupiter quotes, simulated fills.
 
@@ -40,7 +40,17 @@ There are three ways to deploy:
 - **From GitHub (Workers Builds):** connect this repo to a **Worker**, not a Pages project. Every push to `main` then deploys automatically. See [docs/DEPLOY.md](docs/DEPLOY.md#option-a-deploy-from-github-workers-builds) for the exact settings.
 - **From your terminal:** `npx wrangler login && npm run cf:deploy`, then `npx wrangler secret put DASHBOARD_TOKEN`.
 
-Then open the Worker URL and enter your token. Opening the dashboard starts the engine. The full guide, including going live, alerts, costs and security, is in [docs/DEPLOY.md](docs/DEPLOY.md).
+Then open the Worker URL and enter your token. Opening the app starts the engine. The full guide, including going live, alerts, costs and security, is in [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## iPhone app
+
+The Worker serves a mobile-first web app you install to your Home Screen:
+
+1. Open the Worker URL in **Safari** and sign in with your token.
+2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
+3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
+
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, pause/kill controls, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events.
 
 ## How it works
 
@@ -65,7 +75,8 @@ Then open the Worker URL and enter your token. Opening the dashboard starts the 
 7. **Exits and measurement:** see [docs/STRATEGY.md](docs/STRATEGY.md).
    - Exits: the take-profit ladder, break-even stop, trailing stop, liquidity-drop exit, stale and max-hold exits, and the rug-feed emergency exit.
    - Measurement: the journal and shadow outcomes, filter quality, and the go-live checklist.
-8. **Alerts:** trades, rug exits and kill or loss-limit events can be sent to Discord, Slack or Telegram.
+8. **Market regime:** entries are halved when SOL is falling or the launch market is cold, and stopped when SOL crashes (SOL/USD from Jupiter's free price API).
+9. **Alerts:** trades, rug exits and kill or loss-limit events go to the iPhone app as push notifications, and optionally to Discord, Slack or Telegram.
 
 ## Layout
 
@@ -74,20 +85,21 @@ src/
   app.ts                 composes the system on a Sql handle (shared by Node and Cloudflare)
   engine.ts              tick: manage positions → screen → decide → enter
   config.ts              env config (zod), runtime-neutral
-  alerts.ts              Discord/Slack/Telegram notifications
-  data/                  DexScreener, RugCheck, Jupiter, Solana RPC clients
+  alerts.ts              alert fan-out: Web Push, Discord/Slack/Telegram
+  push/                  Web Push (VAPID + aes128gcm on WebCrypto), subscriptions
+  data/                  DexScreener, RugCheck, Jupiter, SOL/USD price, Solana RPC clients
   discovery/             real-time sources, dedupe hub, watchlist, creator registry, rug feed
   bundles/               early-trade tracker + block reconstruction, sniper registry, funding analysis
   safety/                filters (pure functions), staged screener, on-chain mint check
   strategy/              Strategy interface, momentum-v0, AI (Claude)
-  risk/                  RiskManager: gate, sizing, exit rules
+  risk/                  RiskManager (gate, sizing, exit rules), market regime
   execution/             paper executor, live executor, signer, transaction parsing
   portfolio/             positions and fills in SQL
-  journal/               screenings, decisions, shadow outcomes, report + go-live checklist
-  control/               pause / kill / reset controls
+  journal/               screenings, decisions, shadow outcomes, equity/price history, report + go-live checklist
+  control/               pause / kill / reset controls, in-app settings overrides
   store/                 Sql interface, migrations, Node SQLite driver
   node/                  Node-only env loading
-  cloudflare/            Worker, Durable Object trader, DO SQLite adapter, dashboard
+  cloudflare/            Worker, Durable Object trader, DO SQLite adapter, iPhone web app (HTML, manifest, service worker, icons)
   cli/                   check, scan, watch, report, ctl, wallet:new
 tests/                   offline unit tests
 docs/                    deploy guide, strategy & measurement, filters, discovery, bundles, roadmap

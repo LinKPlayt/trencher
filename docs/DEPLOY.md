@@ -94,20 +94,30 @@ npx wrangler secret put JUPITER_API_KEY
 
 Until `DASHBOARD_TOKEN` is set, the API refuses every request (it fails closed), and the dashboard shows the setup steps. Placeholder values such as `CHANGE_ME` are rejected.
 
-## 4. Open the dashboard
+## 4. Open the app
 
-Open the Worker URL and enter the dashboard token. The engine starts as soon as the dashboard makes its first request. If you never open the dashboard, the next cron run starts it within 5 minutes.
+Open the Worker URL and enter the dashboard token. The engine starts as soon as the app makes its first request. If you never open it, the next cron run starts it within 5 minutes.
 
-What the dashboard shows:
-- tiles: equity, PnL today and over 30 days, open positions, profit factor, tokens screened in 24 hours
-- open positions, each with a **Sell** button
-- closed trades, and performance by exit reason
-- the go-live checklist
-- shadow outcomes and filter quality
-- recent strategy decisions and discovery source health
-- the live log
+### Install it on your iPhone
 
-Controls:
+1. Open the Worker URL in **Safari** (not an in-app browser) and sign in.
+2. Tap the **Share** button, then **Add to Home Screen**, then **Add**.
+3. Open **trencher** from the Home Screen. It runs full screen, like a native app, and stays signed in.
+4. Go to **Settings → Notifications → Enable notifications** and allow them. Tap **Send test** to check.
+
+Notifications need iOS 16.4 or later and only work from the Home Screen app, not from a Safari tab. They use standard Web Push: the Worker generates its own VAPID keys on first use and stores them in the Durable Object, so there are no keys or accounts to set up. Turn them off in the same place. If you reinstall the app, enable them again.
+
+### What the app shows
+
+- **Home:** equity in SOL and USD, PnL today, 30 days and since start; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
+- **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
+- **Activity:** closed trades, strategy decisions and the live log.
+- **Insights:** the go-live checklist, performance, exits by reason, shadow outcomes, filter quality and discovery source health.
+- **Settings:** notifications, trading controls, and risk settings.
+
+Pull down to refresh. The app follows the phone's light or dark mode.
+
+Controls (Settings tab):
 - **Pause:** stops new entries; open positions are still managed.
 - **Resume**
 - **Kill:** stops entries and sells everything.
@@ -121,7 +131,9 @@ npx wrangler tail
 
 ## Changing settings
 
-Non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.node.example` works there, as a quoted string. Edit them and push to `main` (option A), or run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
+**From the app:** Settings → Risk settings lets you change position size, max open positions, max exposure, daily loss limit, entries per day, stop loss, trailing stop, max hold and the liquidity-drop exit. Each value has safe bounds (for example, stop loss 5–60%). Changes apply on the next tick and survive restarts and redeploys. **Reset** returns to the deployed values. These overrides take precedence over `wrangler.toml`, and live-mode hard caps still apply.
+
+**Everything else:** non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.node.example` works there, as a quoted string. Edit them and push to `main` (option A), or run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
 
 ## Local development
 
@@ -147,6 +159,11 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | GET | `/api/logs?limit=` | recent log lines (in memory) |
 | POST | `/api/control` | `{"action":"pause"\|"resume"\|"kill"\|"reset"}` or `{"action":"sell","mint":"..."}` |
 | POST | `/api/ensure` | start the engine and arm the alarm |
+| GET | `/api/overview?range=24h\|7d\|30d\|all` | everything the app's home screen needs in one call |
+| GET | `/api/equity?range=`, `/api/marks?id=` | equity curve; price marks for one position |
+| GET / POST | `/api/settings` | list the in-app settings; `{"changes":{"stopLossPct":20}}`, `{"changes":{"stopLossPct":null}}` resets one, `{"reset":true}` resets all |
+| GET | `/api/push/key` | VAPID public key |
+| POST | `/api/push/subscribe`, `/api/push/unsubscribe`, `/api/push/test` | manage push subscriptions |
 
 ## Going live
 
