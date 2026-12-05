@@ -46,10 +46,16 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Market-regime gate: SOL/USD trend (Jupiter price API), launch-market temperature and rug rate scale or stop entries
 - [x] Risk settings editable from the phone, bounded and persisted
 
+## Phase 7: Hardening ✅
+- [x] Independent second security opinion (GoPlus) next to RugCheck, including traps that can be switched on later
+- [x] Live sells retry with escalating slippage when a dump outruns the limit
+- [x] Hung-tick recovery and a cron stall watchdog with push alerts
+- [x] SOL trend restored from stored snapshots after a restart, so the regime gate isn't blind
+- [x] Daily recap notification; Home Screen badge; offline start from cached data
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
-- A second, independent security API, as a cross-check on RugCheck
 - Jito bundles with tips for sends, and dynamic priority fees from recent fee levels
 - A backtest harness that replays recorded screenings and shadow outcomes to test exit settings offline
 - Multiple strategies with capital split between them, and A/B comparison on the same candidate flow

@@ -1,6 +1,7 @@
 import { log } from './logger.js';
 
-export type AlertLevel = 'trade' | 'warn' | 'critical';
+/** info = scheduled summaries (daily recap): always delivered, never rate-limited away. */
+export type AlertLevel = 'trade' | 'warn' | 'critical' | 'info';
 
 export interface AlertConfig {
   /** Discord or Slack incoming-webhook URL (both accept this payload). */
@@ -35,15 +36,15 @@ export class Alerter {
   private get chatEnabled() { return !!(this.cfg.webhookUrl || (this.cfg.telegramBotToken && this.cfg.telegramChatId)); }
   get enabled() { return this.chatEnabled || this.sinks.some((s) => s.active()); }
 
-  send(level: AlertLevel, text: string) {
+  send(level: AlertLevel, text: string, customTitle?: string) {
     if (!this.enabled) return;
     if (level === 'trade' && this.cfg.level === 'important') return;
     const now = Date.now();
     if (now - this.hourStart > 3_600_000) { this.hourStart = now; this.sentThisHour = 0; }
-    if (++this.sentThisHour > this.maxPerHour && level !== 'critical') return;
-    const icon = level === 'critical' ? '🛑' : level === 'warn' ? '⚠️' : '•';
-    const msg = `${icon} [${this.prefix}] ${text}`.slice(0, 1900);
-    const title = level === 'critical' ? 'Action needed' : level === 'warn' ? 'Heads up' : 'Trade';
+    if (++this.sentThisHour > this.maxPerHour && level !== 'critical' && level !== 'info') return;
+    const icon = level === 'critical' ? '🛑' : level === 'warn' ? '⚠️' : level === 'info' ? '📊' : '•';
+    const msg = `${icon} [${this.prefix}] ${customTitle ? `${customTitle}: ` : ''}${text}`.slice(0, 1900);
+    const title = customTitle ?? (level === 'critical' ? 'Action needed' : level === 'warn' ? 'Heads up' : level === 'info' ? 'trencher' : 'Trade');
     const jobs: Promise<unknown>[] = [];
     if (this.chatEnabled) jobs.push(this.deliver(msg));
     for (const s of this.sinks) if (s.active()) jobs.push(s.send(level, title, text.slice(0, 300)));

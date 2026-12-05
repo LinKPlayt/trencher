@@ -2,7 +2,7 @@ import { log } from '../logger.js';
 import { KeyValue, type Sql } from '../store/sql.js';
 import { generateVapidKeys, sendPush, type PushSubscriptionJson, type VapidKeys } from './webpush.js';
 
-export interface PushMessage { title: string; body: string; tag?: string; url?: string; level?: 'trade' | 'warn' | 'critical' }
+export interface PushMessage { title: string; body: string; tag?: string; url?: string; level?: 'trade' | 'warn' | 'critical' | 'info' }
 
 const MAX_FAILURES = 10;
 

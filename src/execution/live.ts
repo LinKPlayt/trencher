@@ -19,7 +19,18 @@ export const HARD_LIMITS = {
   minReserveSol: 0.02,
   maxPriorityFeeLamports: 5_000_000,
   maxSlippageBps: 1_500,
+  /** Sells may retry with more slippage, up to this: getting out of a crashing token beats holding it to zero. */
+  maxSellSlippageBps: 3_000,
 } as const;
+
+/** Slippage steps for a sell: the configured value, then double, then the sell ceiling. */
+export function sellSlippageLadder(baseBps: number): number[] {
+  const cap = HARD_LIMITS.maxSellSlippageBps;
+  return [...new Set([baseBps, Math.min(baseBps * 2, cap), cap].map((b) => Math.min(Math.max(1, Math.round(b)), cap)))].sort((a, b) => a - b);
+}
+
+/** A swap that definitely did NOT execute (slippage exceeded, expired): safe to retry. */
+const retryableSwapError = (err: unknown) => /failed on-chain|expired \(blockhash/.test(String(err));
 
 export interface LiveLimits {
   maxTradeSol: number;
@@ -114,14 +125,27 @@ export class LiveExecutor implements Executor {
     return { tokenAmountRaw: tokens, solSpent, route: routeOf(q), signature };
   }
 
+  /**
+   * Sells, retrying with more slippage when a swap fails on-chain or expires (typical in a fast dump,
+   * exactly when an exit matters most). An "outcome unknown" timeout is never retried blindly.
+   */
   async sell(mint: string, tokenAmountRaw: bigint): Promise<SellFill> {
-    // Never try to sell more than we actually hold on-chain (partial fills, manual transfers).
-    const onChain = await this.tokenBalance(mint);
-    const amount = tokenAmountRaw > onChain ? onChain : tokenAmountRaw;
-    if (amount <= 0n) return { solReceived: 0, route: 'none (no on-chain balance)' };
-    const q = await this.jup.quote(mint, SOL_MINT, amount, this.limits.slippageBps);
-    const { meta, signature } = await this.execute(q);
-    return { solReceived: Math.max(0, this.solDelta(meta)), route: routeOf(q), signature };
+    const ladder = sellSlippageLadder(this.limits.slippageBps);
+    for (let i = 0; ; i++) {
+      // Never try to sell more than we actually hold on-chain (partial fills, manual transfers).
+      const onChain = await this.tokenBalance(mint);
+      const amount = tokenAmountRaw > onChain ? onChain : tokenAmountRaw;
+      if (amount <= 0n) return { solReceived: 0, route: 'none (no on-chain balance)' };
+      const q = await this.jup.quote(mint, SOL_MINT, amount, ladder[i]!);
+      try {
+        const { meta, signature } = await this.execute(q);
+        const route = routeOf(q) + (i > 0 ? ` (retry ${i}, ${ladder[i]! / 100}% slippage)` : '');
+        return { solReceived: Math.max(0, this.solDelta(meta)), route, signature };
+      } catch (err) {
+        if (i + 1 >= ladder.length || !retryableSwapError(err)) throw err;
+        log.warn(`sell failed, retrying with ${ladder[i + 1]! / 100}% slippage`, { mint, err: String(err).slice(0, 160) });
+      }
+    }
   }
 
   valueOf(mint: string, tokenAmountRaw: bigint): Promise<number> {

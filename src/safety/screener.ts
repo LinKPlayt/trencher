@@ -1,5 +1,6 @@
 import type { Config } from '../config.js';
 import { bestMarket, getPairs } from '../data/dexscreener.js';
+import { goPlusCheck } from '../data/goplus.js';
 import { getReport, normaliseReport } from '../data/rugcheck.js';
 import type { JupiterClient } from '../data/jupiter.js';
 import type { BundleAnalyzer } from '../bundles/analysis.js';
@@ -59,7 +60,7 @@ export function preScreen(snapshot: TokenSnapshot, cfg: Config): SafetyVerdict {
 /**
  * Staged pipeline: cheap checks first, expensive ones only for survivors.
  *   1. Market (DexScreener) + launch context -> liquidity, age, serial creator, ...
- *   2. RugCheck report                       -> authorities, LP, holders, insiders, extensions
+ *   2. RugCheck report (+ GoPlus)            -> authorities, LP, holders, insiders, extensions, upgradable traps
  *   2b. Bundle analysis (RPC)                -> early bundle/snipers, insider holdings, funding clusters
  *   3. Jupiter round-trip                    -> honeypot / hidden tax / price impact
  */
@@ -72,7 +73,9 @@ export async function screenToken(mint: string, cfg: Config, jup: JupiterClient,
     let v = evaluate(snapshot, cfg.safety, STAGE1);
     if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'market' };
 
-    const report = await getReport(mint);
+    // RugCheck and the GoPlus second opinion in parallel.
+    const [report, second] = await Promise.all([getReport(mint), cfg.safety.goplusCheck ? goPlusCheck(mint) : undefined]);
+    if (second) snapshot.security2 = second;
     snapshot.risk = normaliseReport(report, market ? [market.pairAddress] : []);
     snapshot.launch = learnFromReport(mint, snapshot, report, ctx);
     v = evaluate(snapshot, cfg.safety, STAGE2);

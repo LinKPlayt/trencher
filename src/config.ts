@@ -91,6 +91,8 @@ const schema = z.object({
   RPC_MAX_RPS: num(4),
   /** Re-read the mint account on-chain right before every buy (authorities, Token-2022 traps). */
   ONCHAIN_PREBUY_CHECK: bool(true),
+  /** Second security opinion from GoPlus (free API), next to RugCheck. Any red flag vetoes the trade. */
+  GOPLUS_CHECK: bool(true),
   MIN_MINUTES_TO_GRADUATE: num(10),
   MAX_DEV_BUY_SOL: num(3),
 
@@ -220,6 +222,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       minMinutesToGraduate: p.MIN_MINUTES_TO_GRADUATE,
       maxDevBuySol: p.MAX_DEV_BUY_SOL,
       onchainPrebuyCheck: p.ONCHAIN_PREBUY_CHECK,
+      goplusCheck: p.GOPLUS_CHECK,
     },
     discovery: {
       sources: p.DISCOVERY_SOURCES.split(',').map((x) => x.trim()).filter(Boolean),

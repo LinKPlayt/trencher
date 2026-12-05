@@ -4,6 +4,7 @@ import { Controls } from './control/controls.js';
 import { Overrides } from './control/overrides.js';
 import { SolPrice } from './data/solPrice.js';
 import { History } from './journal/history.js';
+import { DailyRecap } from './journal/recap.js';
 import { PushHub } from './push/hub.js';
 import { MarketRegime } from './risk/regime.js';
 import { JupiterClient } from './data/jupiter.js';
@@ -43,6 +44,7 @@ export interface App {
   regime: MarketRegime;
   overrides: Overrides;
   push: PushHub;
+  recap: DailyRecap;
 }
 
 export interface AppOptions {
@@ -108,7 +110,10 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   });
   const history = new History(sql);
   const solPrice = new SolPrice();
+  // Seed the SOL trend from stored snapshots, so the regime gate isn't blind for an hour after a restart or deploy.
+  for (const pt of history.equity(config.mode, 3 * 3_600_000, Date.now(), 1000)) if (pt.solUsd) solPrice.add(pt.solUsd, pt.at);
   const regime = new MarketRegime(sql, solPrice, config.regime);
+  const recap = new DailyRecap(sql, { portfolio, history, regime, solPrice }, (title, body) => alerter.send('info', body, title));
   if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
   const risk = new RiskManager(config.risk, controls);
   const engine = new Engine({
@@ -120,7 +125,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
       : undefined,
     alert: (level, text) => alerter.send(level, text),
-    history, solPrice, regime,
+    history, solPrice, regime, recap,
   });
-  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push };
+  return { config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap };
 }

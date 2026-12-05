@@ -107,6 +107,15 @@ Open the Worker URL and enter the dashboard token. The engine starts as soon as 
 
 Notifications need iOS 16.4 or later and only work from the Home Screen app, not from a Safari tab. They use standard Web Push: the Worker generates its own VAPID keys on first use and stores them in the Durable Object, so there are no keys or accounts to set up. Turn them off in the same place. If you reinstall the app, enable them again.
 
+What you get notified about:
+- every buy and sell (set `ALERT_LEVEL=important` to get only warnings and critical events)
+- rug exits, write-offs and failed emergency sells
+- new entries stopping or resuming (kill switch, pause, daily loss limit, losing streak, market risk-off)
+- **engine problems:** the cron watchdog alerts if the engine hasn't completed a tick for 5+ minutes, and again when it recovers; a tick that hangs for 5 minutes is replaced and reported
+- an optional **daily recap** (equity and its 24h change, trades, open positions, market state). Choose the time, or turn it off, under Settings → Notifications. It goes to Discord, Slack or Telegram too, if set up.
+
+The Home Screen icon shows a badge with the number of unread alerts; it clears when you open the app.
+
 ### What the app shows
 
 - **Home:** equity in SOL and USD, PnL today, 30 days and since start; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
@@ -115,7 +124,7 @@ Notifications need iOS 16.4 or later and only work from the Home Screen app, not
 - **Insights:** the go-live checklist, performance, exits by reason, shadow outcomes, filter quality and discovery source health.
 - **Settings:** notifications, trading controls, and risk settings.
 
-Pull down to refresh. The app follows the phone's light or dark mode.
+Pull down to refresh. The app follows the phone's light or dark mode. With no connection it opens with the last data it saw, and says how old it is.
 
 Controls (Settings tab):
 - **Pause:** stops new entries; open positions are still managed.
@@ -164,6 +173,7 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | GET / POST | `/api/settings` | list the in-app settings; `{"changes":{"stopLossPct":20}}`, `{"changes":{"stopLossPct":null}}` resets one, `{"reset":true}` resets all |
 | GET | `/api/push/key` | VAPID public key |
 | POST | `/api/push/subscribe`, `/api/push/unsubscribe`, `/api/push/test` | manage push subscriptions |
+| GET / POST | `/api/recap` | daily recap settings and a preview; `{"enabled":true,"hourUtc":13}` to change, `{"send":true}` to send one now |
 
 ## Going live
 
@@ -185,6 +195,7 @@ Only do this after the go-live checklist on the dashboard has been green for a w
    MAX_DAILY_LOSS_SOL = "0.1"
    ```
    Compiled-in hard limits (1 SOL per trade, 5 SOL per day, 5M-lamport priority fee, 15% slippage) can't be raised from config.
+   If a sell fails on-chain or expires (the price moved past the slippage limit, common in a dump), it retries straight away with double the slippage, then 30%, the compiled-in ceiling for sells. Getting out at a bad price beats holding a token to zero. A swap whose outcome is unknown is never retried blindly; the next reconcile settles it.
 5. `npm run cf:deploy`. The dashboard's mode pill turns red and reads **LIVE**. The bot reconciles cash and holdings with the chain on its first tick, and then every 20 ticks.
 6. Set alerts (`ALERT_WEBHOOK_URL` or Telegram), so you hear about every trade and every kill-switch or loss-limit event.
 

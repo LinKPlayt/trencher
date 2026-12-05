@@ -132,6 +132,17 @@
   .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
   .facts div { font-size: 12px; color: var(--ink-2); }
   .facts b { display: block; font-size: 14px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .facts b.good { color: var(--good); } .facts b.bad { color: var(--bad); }
+  .recap { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; }
+  .recap .grow { flex: 1; min-width: 0; }
+  .recap select { font: inherit; font-size: 15px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; min-height: 36px; }
+  .switch { position: relative; width: 51px; height: 31px; flex: none; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .switch span { position: absolute; inset: 0; border-radius: 31px; background: var(--line); transition: background .2s; pointer-events: none; }
+  .switch span::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: transform .2s; }
+  .switch input:checked + span { background: var(--good); }
+  .switch input:checked + span::after { transform: translateX(20px); }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .actions { display: flex; gap: 10px; margin-top: 12px; }
 
   /* Buttons */
@@ -310,6 +321,11 @@
         <h2>Notifications</h2>
         <div id="pushText" class="muted" style="font-size: 14px; margin-bottom: 12px"></div>
         <div class="grid2" id="pushButtons"></div>
+        <div class="recap" id="recapRow" hidden>
+          <div class="grow"><div>Daily recap</div><div class="muted" style="font-size: 13px" id="recapText">Equity, trades and market, once a day</div></div>
+          <select id="recapHour" aria-label="Recap time"></select>
+          <label class="switch"><input type="checkbox" id="recapOn" aria-label="Daily recap"><span></span></label>
+        </div>
       </div>
       <div class="card">
         <h2>Trading <span id="ctlState" class="right"></span></h2>
@@ -447,27 +463,41 @@
     document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     window.scrollTo(0, 0);
-    if (name === 'settings') { loadSettings(); renderPush(); }
+    if (name === 'settings') { loadSettings(); renderPush(); loadRecap(); }
     if (name === 'activity') renderActivity();
   }
   document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('readyCard').addEventListener('click', () => showTab('insights'));
 
   // ---------- refresh ----------
+  let lastOkAt = 0, offline = false;
   async function refresh() {
     try {
       data = await api('/overview?range=' + range);
+      lastOkAt = Date.now(); offline = false;
       render();
+      // Instant start next time (and something to look at with no signal).
+      try { localStorage.setItem('trencher.cache', JSON.stringify({ at: lastOkAt, range, data })); } catch (err) { /* storage full: fine */ }
+      if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
     } catch (e) {
       if (e.message === 'unauthorized' || e.message === 'setup needed') return;
+      offline = true;
+      if (data) render();
       $('dot').className = 'dot off';
       $('statusText').textContent = 'offline';
     }
+  }
+  function loadCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem('trencher.cache') || 'null');
+      if (c && c.data && c.data.engine && Date.now() - c.at < 7 * 86400000) { data = c.data; lastOkAt = c.at; offline = true; render(); }
+    } catch (err) { /* ignore a bad cache */ }
   }
   function start() {
     if (!token) return showLogin();
     $('login').hidden = true; $('app').hidden = false;
     showTab((location.hash || '#home').slice(1));
+    if (!data) loadCache();
     refresh();
     clearInterval(timer);
     timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 10000);
@@ -498,7 +528,9 @@
     $('mode').className = 'pill' + (d.mode === 'live' ? ' live' : '');
     const stale = !e.lastTickAt || Date.now() - e.lastTickAt > 90000;
     $('dot').className = 'dot ' + (stale ? 'off' : 'on');
-    $('statusText').textContent = stale ? (d.started ? 'stalled' : 'starting…') : (e.gate.ok ? 'running' : 'paused') + ' · ' + ago(e.lastTickAt);
+    const ctl = e.controls || {};
+    $('statusText').textContent = offline ? 'offline · ' + ago(lastOkAt) : stale ? (d.started ? 'stalled' : 'starting…') : (ctl.killed ? 'killed' : ctl.paused ? 'paused' : 'running') + ' · ' + ago(e.lastTickAt);
+    if (offline) $('dot').className = 'dot off';
     const n = d.positions.length;
     $('posCount').hidden = n === 0; $('posCount').textContent = String(n);
     renderHome(); renderPositions(); renderInsights();
@@ -511,11 +543,13 @@
     // Banners
     const b = [];
     const c = e.controls || {};
+    if (offline) b.push(['info', 'No connection. Showing data from ' + ago(lastOkAt) + ' ago; it updates when you are back online.']);
     if (d.startError) b.push(['bad', 'Trader failed to start: ' + d.startError]);
     if (c.killed) b.push(['bad', 'Kill switch engaged (' + (c.reason || 'operator') + '). Positions are being sold. Reset it in Settings to trade again.']);
     else if (c.paused) b.push(['warn', 'Paused (' + (c.reason || 'operator') + '): no new entries; open positions are still managed.']);
     else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + e.gate.reason]);
     if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
+    if (e.stuckTicks > 0) b.push(['info', 'The engine recovered from ' + e.stuckTicks + ' hung tick' + (e.stuckTicks > 1 ? 's' : '') + ' (a data source stopped answering).']);
     if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC_URL makes the rug checks more complete.']);
     $('banners').replaceChildren(...b.map(([k, msg]) => el('div', { class: 'banner ' + k }, msg)));
     $('banners').hidden = b.length === 0;
@@ -854,6 +888,34 @@
     try { const sub = await currentSub(); if (sub) { await post('/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); } toast('Notifications off'); } catch (e) { toast(e.message); }
     renderPush();
   }
+
+  // ---------- daily recap ----------
+  // The server keeps the hour in UTC; the phone shows and picks it in local time.
+  const tzOff = new Date().getTimezoneOffset() / 60;
+  const toLocal = (h) => (((h - tzOff) % 24) + 24) % 24;
+  const toUtc = (h) => (((h + tzOff) % 24) + 24) % 24;
+  const hourLabel = (h) => new Date(2000, 0, 1, Math.floor(h), Math.round((h % 1) * 60)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  let recap = null;
+  async function loadRecap() {
+    try { recap = await api('/recap'); renderRecap(); } catch (e) { $('recapRow').hidden = true; }
+  }
+  function renderRecap() {
+    if (!recap) return;
+    $('recapRow').hidden = false;
+    const sel = $('recapHour');
+    if (!sel.options.length) for (let h = 0; h < 24; h++) sel.append(el('option', { value: String(h) }, hourLabel(h)));
+    const local = Math.floor(toLocal(recap.hourUtc));
+    sel.value = String(local);
+    sel.disabled = !recap.enabled;
+    $('recapOn').checked = !!recap.enabled;
+    $('recapText').textContent = recap.enabled ? 'Every day at ' + hourLabel(toLocal(recap.hourUtc)) : 'Off';
+  }
+  async function saveRecap(changes) {
+    try { recap = await post('/recap', changes); renderRecap(); toast(recap.enabled ? 'Daily recap at ' + hourLabel(toLocal(recap.hourUtc)) : 'Daily recap off'); }
+    catch (e) { toast(e.message); loadRecap(); }
+  }
+  $('recapOn').addEventListener('change', (e) => saveRecap({ enabled: e.target.checked }));
+  $('recapHour').addEventListener('change', (e) => saveRecap({ hourUtc: Math.floor(toUtc(Number(e.target.value))) }));
 
   // ---------- range ----------
   document.querySelectorAll('#rangeSeg button').forEach((b) => {

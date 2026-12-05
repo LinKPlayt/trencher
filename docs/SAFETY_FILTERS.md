@@ -45,6 +45,7 @@ See [DISCOVERY.md](DISCOVERY.md) for how launch data is collected.
 | `creator_balance` | soft | Creator still holds a large share. | ≤ 10% |
 | `organic_activity` | soft | At least 50 tx/h and at least 15% of them sells. Many buys with no sells is the classic honeypot pattern. | |
 | `socials` | soft | Has a website or social links. | |
+| `second_opinion` | hard | Independent check from GoPlus (free API, fetched in parallel with RugCheck). Vetoes on any red flag: balance-mutable or closable authority, mintable, freezable, frozen-by-default accounts, transfer fee or hook, **traps that can be switched on later** (upgradable fee, hook or default account state), or an authority or creator address GoPlus flags as malicious. If GoPlus is down or hasn't indexed the token yet, it doesn't veto (RugCheck and the on-chain pre-buy check still apply). `GOPLUS_CHECK=false` turns it off. | 0 flags |
 
 ## Stage 2b: Bundles, snipers and funding clusters (own analysis: chain + RPC)
 

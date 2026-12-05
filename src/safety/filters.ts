@@ -241,11 +241,19 @@ export const priceImpact: Filter = (t, c) => {
 export const MARKET_FILTERS: Filter[] = [minLiquidity, tokenAge];
 
 
+/** Second opinion (GoPlus). Not run (disabled) or not indexed yet = no veto; RugCheck and the on-chain check still apply. */
+export const secondOpinion: Filter = (t) => {
+  const s = t.security2;
+  if (!s) return soft('second_opinion', true, 'not checked');
+  if (!s.indexed) return soft('second_opinion', true, `GoPlus unavailable${s.error ? ` (${s.error.slice(0, 80)})` : ' or not indexed yet'}`);
+  return hard('second_opinion', s.flags.length === 0, s.flags.length ? `GoPlus: ${s.flags.join('; ')}` : 'GoPlus: no red flags');
+};
+
 /** Filters needing RugCheck. */
 export const RISK_FILTERS: Filter[] = [
   notRugged, mintAuthorityRevoked, freezeAuthorityRevoked, noDangerousExtensions, noDangerRisks,
   rugcheckScore, lpLocked, top10Concentration, singleHolderMax, insiderNetworks, minHolders,
-  metadataImmutable, creatorHoldings, organicActivity, hasSocials,
+  metadataImmutable, creatorHoldings, organicActivity, hasSocials, secondOpinion,
 ];
 
 /** Filters needing launch context only (no API calls). Run with the market stage. */

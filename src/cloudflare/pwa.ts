@@ -19,7 +19,7 @@ export const MANIFEST = {
 };
 
 /** Bump to make installed apps pick up a new shell immediately. */
-const SHELL_VERSION = 'v2';
+const SHELL_VERSION = 'v3';
 
 export const SERVICE_WORKER = `
 const CACHE = 'trencher-${SHELL_VERSION}';
@@ -48,14 +48,17 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'trencher', {
     body: d.body || '', tag: d.tag || undefined, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: d.url || '/' },
-  }));
+  }).then(() => self.registration.getNotifications())
+    // Home Screen icon badge = notifications not yet looked at (cleared when the app opens).
+    .then((list) => (self.navigator.setAppBadge ? self.navigator.setAppBadge(list.length) : undefined))
+    .catch(() => {}));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const target = (e.notification.data && e.notification.data.url) || '/';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    for (const c of list) if ('focus' in c) return c.focus();
+    for (const c of list) if ('focus' in c) { if ('navigate' in c && target !== '/') c.navigate(target).catch(() => {}); return c.focus(); }
     return self.clients.openWindow(target);
   }));
 });

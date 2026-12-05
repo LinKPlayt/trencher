@@ -50,7 +50,7 @@ The Worker serves a mobile-first web app you install to your Home Screen:
 2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
 3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
 
-What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, pause/kill controls, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events.
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, pause/kill controls, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
 
 ## How it works
 
@@ -65,7 +65,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 ```
 
 1. **Discovery** happens in real time: pump.fun launches and graduations (PumpPortal, and on-chain log decoding on Node), DexScreener listings, and RugCheck's live rug feed. See [docs/DISCOVERY.md](docs/DISCOVERY.md).
-2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
+2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck plus an independent GoPlus security check, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
 3. **Strategy:** `momentum-v0` (rules) or `ai` (Claude, with structured output and a written rationale) chooses among filter survivors only. Neither can override a failed filter.
 4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch.
 5. **On-chain pre-buy check:** reads the mint account directly from the chain right before the swap.

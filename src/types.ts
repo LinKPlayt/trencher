@@ -13,7 +13,19 @@ export interface TokenSnapshot {
   launch?: LaunchInfo;
   /** Bundle / funding-cluster analysis. */
   bundle?: BundleData;
+  /** Independent security check (GoPlus), next to RugCheck. */
+  security2?: SecondOpinion;
   fetchedAt: number;
+}
+
+/** A second security source's verdict. `indexed: false` = unavailable or not indexed yet (not a pass, not a fail). */
+export interface SecondOpinion {
+  source: 'goplus';
+  indexed: boolean;
+  /** Red flags: any one vetoes the trade. */
+  flags: string[];
+  warnings: string[];
+  error?: string;
 }
 
 /** One wallet's buying in the first blocks after a launch. */

@@ -11,6 +11,7 @@ import { withCreatorIntel } from './discovery/launchInfo.js';
 import type { Executor } from './execution/executor.js';
 import type { SolPrice } from './data/solPrice.js';
 import type { History } from './journal/history.js';
+import type { DailyRecap } from './journal/recap.js';
 import type { Journal, OutcomeTracker } from './journal/journal.js';
 import { log } from './logger.js';
 import type { ClosedTrade, Portfolio, Position } from './portfolio/portfolio.js';
@@ -48,6 +49,8 @@ export interface EngineDeps {
   solPrice?: SolPrice;
   /** Market-regime gate (SOL crash / cold launch market). */
   regime?: MarketRegime;
+  /** Once-a-day summary notification. */
+  recap?: DailyRecap;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -61,6 +64,8 @@ const RECONCILE_EVERY_TICKS = 20;
 const DUST_SOL = 0.003;
 /** After this many consecutive failed valuations with no pool left, write the position off. */
 const WRITE_OFF_AFTER_FAILURES = 20;
+/** A tick running longer than this is treated as hung (a request that never returned): the next one may start. */
+const STUCK_TICK_MS = 5 * 60_000;
 
 export interface EngineStatus {
   mode: string;
@@ -77,6 +82,8 @@ export interface EngineStatus {
   gate: { ok: boolean; reason: string };
   /** Buys refused by the last-moment on-chain check. */
   preBuyBlocked: number;
+  /** Ticks that hung and were replaced. */
+  stuckTicks: number;
   regime?: Regime;
   solUsd: number | null;
 }
@@ -84,6 +91,9 @@ export interface EngineStatus {
 export class Engine {
   private ticks = 0;
   private ticking = false;
+  private tickStartedAt = 0;
+  private tickGen = 0;
+  private stuckTicks = 0;
   private lastTickAt?: number;
   private lastTickMs?: number;
   /** Mints with a sell in progress - prevents a tick and a rug alert selling the same position twice. */
@@ -109,15 +119,25 @@ export class Engine {
 
   /** One engine cycle. Safe to call from a loop (Node) or an alarm (Durable Object); overlapping calls are skipped. */
   async tick(): Promise<void> {
-    if (this.ticking) { log.debug('previous tick still running - skipped'); return; }
-    this.ticking = true;
     const started = Date.now();
+    if (this.ticking) {
+      if (started - this.tickStartedAt < STUCK_TICK_MS) { log.debug('previous tick still running - skipped'); return; }
+      this.stuckTicks++;
+      log.error(`tick hung for ${Math.round((started - this.tickStartedAt) / 60_000)} min - starting a new one`);
+      this.alert('critical', 'Engine tick hung for 5+ minutes (a data source stopped answering). Started a fresh tick.');
+    }
+    const gen = ++this.tickGen;
+    this.ticking = true;
+    this.tickStartedAt = started;
     try {
       await this.tickInner();
     } finally {
-      this.ticking = false;
-      this.lastTickAt = started;
-      this.lastTickMs = Date.now() - started;
+      // A hung tick that finally returns must not clear the flag for the tick that replaced it.
+      if (gen === this.tickGen) {
+        this.ticking = false;
+        this.lastTickAt = started;
+        this.lastTickMs = Date.now() - started;
+      }
     }
   }
 
@@ -129,6 +149,7 @@ export class Engine {
     await this.d.solPrice?.refresh();
     await this.manageOpenPositions();
     this.recordEquity();
+    try { this.d.recap?.maybeSend(); } catch (err) { log.debug('recap failed', { err: String(err) }); }
     if (this.ticks % OUTCOMES_EVERY_TICKS === 1) {
       await this.d.outcomes?.run();
       if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) this.d.history?.prune();
@@ -393,6 +414,7 @@ export class Engine {
       controls: this.d.controls?.state(),
       gate: this.d.risk.canOpen(this.d.portfolio),
       preBuyBlocked: this.preBuyBlocked,
+      stuckTicks: this.stuckTicks,
       regime: this.d.regime?.current(),
       solUsd: this.d.solPrice?.usd ?? null,
     };

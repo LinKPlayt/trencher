@@ -27,6 +27,8 @@ export class TraderAgent {
   private started = false;
   private logs: LogRecord[] = [];
   private sql: DoSql;
+  /** Set when the cron watchdog found the engine not ticking; cleared (with an all-clear alert) on the next good tick. */
+  private stallAlerted = false;
 
   constructor(private ctx: DurableObjectState, private env: Env) {
     setWebSocketFactory(cfWebSocketFactory);
@@ -62,7 +64,17 @@ export class TraderAgent {
   private async ensure() {
     this.start();
     const at = await this.ctx.storage.getAlarm();
-    if (at === null || at < Date.now() - 60_000) await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    const alarmLost = at === null || at < Date.now() - 60_000;
+    if (alarmLost) await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    // Stall watchdog: the engine was running but hasn't completed a tick for a while.
+    const last = this.app?.engine.status().lastTickAt;
+    const stalledMs = last ? Date.now() - last : 0;
+    if (this.app && last && stalledMs > Math.max(5 * 60_000, 10 * this.intervalMs) && !this.stallAlerted) {
+      this.stallAlerted = true;
+      log.error('engine stalled', { minutes: Math.round(stalledMs / 60_000), alarmLost });
+      this.app.alerter.send('critical', `Engine stalled: no completed tick for ${Math.round(stalledMs / 60_000)} min${alarmLost ? ' (loop restarted)' : ''}. Open positions are not being managed until it recovers.`);
+      this.ctx.waitUntil(this.app.alerter.flush());
+    }
   }
 
   async alarm() {
@@ -72,6 +84,7 @@ export class TraderAgent {
     this.start();
     try {
       await this.app.engine.tick();
+      if (this.stallAlerted) { this.stallAlerted = false; this.app.alerter.send('warn', 'Engine running again'); }
     } catch (err) {
       log.error('tick failed', { err: String(err) });
     } finally {
@@ -134,6 +147,7 @@ export class TraderAgent {
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
         case '/marks': return json(app.history.marks(Number(url.searchParams.get('id'))));
         case '/settings': return json(app.overrides.list());
+        case '/recap': return json({ ...app.recap.config(), preview: app.recap.build() });
         case '/push/key': return json({ publicKey: (await app.push.vapid()).publicKey, subscriptions: app.push.count });
       }
     }
@@ -153,6 +167,20 @@ export class TraderAgent {
             return json({ ok: delivered > 0, delivered, subscriptions: app.push.count });
           }
         }
+      } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/recap') {
+      const body = (await req.json().catch(() => ({}))) as { enabled?: boolean; hourUtc?: number; send?: boolean };
+      try {
+        if (body.send) {
+          const r = app.recap.build();
+          app.alerter.send('info', r.body, r.title);
+          await app.alerter.flush();
+          return json({ ok: true, ...r });
+        }
+        const c = app.recap.setConfig({ ...(body.enabled !== undefined ? { enabled: body.enabled } : {}), ...(body.hourUtc !== undefined ? { hourUtc: body.hourUtc } : {}) });
+        return json({ ...c, preview: app.recap.build() });
       } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
