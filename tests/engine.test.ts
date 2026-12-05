@@ -1,4 +1,3 @@
-import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { Controls } from '../src/control/controls.js';
@@ -12,7 +11,6 @@ import { Portfolio } from '../src/portfolio/portfolio.js';
 import { RiskManager } from '../src/risk/riskManager.js';
 import type { ScreenResult } from '../src/safety/screener.js';
 import { openDb } from '../src/store/db.js';
-import { AiStrategy } from '../src/strategy/ai.js';
 import { MomentumStrategy } from '../src/strategy/momentum.js';
 import { goodToken } from './fixtures.js';
 
@@ -87,44 +85,5 @@ describe('Engine position management', () => {
     await engine.tick();
     expect(pf.holds('TOK')).toBe(false);
     expect(engine.status().gate.ok).toBe(false);
-  });
-});
-
-describe('AiStrategy', () => {
-  const candidate = (mint: string): ScreenResult => ({
-    snapshot: { ...goodToken(), mint, symbol: mint },
-    verdict: { mint, safe: true, score: 85, results: [] },
-  });
-
-  const fakeClient = (impl: () => unknown) =>
-    ({ beta: { messages: { parse: async () => impl() } } }) as unknown as Anthropic;
-
-  it('maps structured decisions, enforces the conviction floor and ignores unknown mints', async () => {
-    const s = new AiStrategy({ model: 'm', minConviction: 0.6, maxCallsPerHour: 10, client: fakeClient(() => ({
-      stop_reason: 'end_turn', model: 'm', usage: { input_tokens: 1, output_tokens: 1 },
-      parsed_output: { decisions: [
-        { mint: 'A', action: 'buy', conviction: 0.8, rationale: 'strong', risks: [] },
-        { mint: 'B', action: 'buy', conviction: 0.4, rationale: 'meh', risks: [] },
-        { mint: 'HALLUCINATED', action: 'buy', conviction: 1, rationale: 'x', risks: [] },
-      ] },
-    })) });
-    const out = await s.decide([candidate('A'), candidate('B'), candidate('C')], { slots: 3, now: Date.now(), recentTrades: [] });
-    const by = Object.fromEntries(out.map((d) => [d.mint, d]));
-    expect(by.A).toMatchObject({ action: 'buy', conviction: 0.8 });
-    expect(by.B).toMatchObject({ action: 'skip' }); // below AI_MIN_CONVICTION
-    expect(by.C).toMatchObject({ action: 'skip', rationale: 'not addressed by model' });
-    expect(by.HALLUCINATED).toBeUndefined();
-  });
-
-  it('falls back to the momentum strategy on errors, refusals and when over budget', async () => {
-    const failing = new AiStrategy({ model: 'm', minConviction: 0.6, maxCallsPerHour: 10, client: fakeClient(() => { throw new Error('boom'); }) });
-    const out = await failing.decide([candidate('A')], { slots: 1, now: Date.now(), recentTrades: [] });
-    expect(out[0]!.data).toMatchObject({ fallback: expect.stringContaining('boom') });
-
-    const refusing = new AiStrategy({ model: 'm', minConviction: 0.6, maxCallsPerHour: 10, client: fakeClient(() => ({ stop_reason: 'refusal', stop_details: { category: 'cyber' } })) });
-    expect((await refusing.decide([candidate('A')], { slots: 1, now: Date.now(), recentTrades: [] }))[0]!.data).toMatchObject({ fallback: expect.stringContaining('refused') });
-
-    const budget = new AiStrategy({ model: 'm', minConviction: 0.6, maxCallsPerHour: 0, client: fakeClient(() => { throw new Error('should not be called'); }) });
-    expect((await budget.decide([candidate('A')], { slots: 1, now: Date.now(), recentTrades: [] }))[0]!.data).toMatchObject({ fallback: 'call budget reached' });
   });
 });

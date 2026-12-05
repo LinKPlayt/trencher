@@ -3,7 +3,8 @@ import type { Sql } from './sql.js';
 
 /** Persists the watchlist to SQLite: load on start, flush changed entries periodically and on shutdown. */
 export class WatchlistStore {
-  constructor(private db: Sql) {}
+  /** @param skipCurve lean storage: tokens still on the bonding curve stay in memory only (Cloudflare Free row budget). */
+  constructor(private db: Sql, private skipCurve = false) {}
 
   private static UPSERT = `INSERT INTO watchlist (mint, state, next_check_at, origin_at, data, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -28,6 +29,7 @@ export class WatchlistStore {
       for (const m of mints) {
         const e = w.get(m);
         if (!e) { this.db.run('DELETE FROM watchlist WHERE mint = ?', m); continue; }
+        if (this.skipCurve && e.state === 'curve') continue;
         const next = Number.isFinite(e.nextCheckAt) ? e.nextCheckAt : null;
         this.db.run(WatchlistStore.UPSERT, m, e.state, next, Math.round(originOf(e)), JSON.stringify(e), now);
       }

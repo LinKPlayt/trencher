@@ -81,23 +81,23 @@ describe('Round 3 fixes', () => {
     expect(evaluateGoPlus({ transfer_fee: { current_fee_rate: { fee_rate: '0' } } }).flags).toEqual([]);
   });
 
-  it('switches between rules and Claude at runtime, remembers it, and refuses AI without a key', async () => {
+  it('switches between the rules and the self-learning model at runtime and remembers it', async () => {
     const { createApp } = await import('../src/app.js');
     const { loadConfig } = await import('../src/config.js');
     const { openDb } = await import('../src/store/db.js');
     const db = openDb(':memory:');
-    const noKey = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
-    expect(noKey.strategy.name).toBe('momentum-v0');
-    expect(() => noKey.setStrategy('ai')).toThrow(/ANTHROPIC_API_KEY/);
-    expect(() => noKey.setStrategy('yolo')).toThrow(/momentum/);
-
-    const withKey = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', ANTHROPIC_API_KEY: 'sk-test' }), db);
-    withKey.setStrategy('ai');
-    expect(withKey.strategy.name).toMatch(/^ai:/);
-    expect(withKey.engine.status().strategy).toMatch(/^ai:/);
-    const restarted = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', ANTHROPIC_API_KEY: 'sk-test' }), db);
-    expect(restarted.strategy.name).toMatch(/^ai:/); // the choice survives a restart
-    [noKey, withKey, restarted].forEach((a) => a.engine.stop());
+    const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
+    expect(a.strategy.name).toBe('momentum-v0');
+    expect(() => a.setStrategy('ai')).toThrow(/momentum/); // the paid Claude option is gone
+    a.setStrategy('adaptive');
+    expect(a.engine.status().strategy).toBe('adaptive-v1');
+    const restarted = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
+    expect(restarted.strategy.name).toBe('adaptive-v1'); // the choice survives a restart
+    // An "ai" choice saved by an older version, or STRATEGY=ai in old config, falls back to the rules.
+    db.run("UPDATE kv SET value = '\"ai\"' WHERE key = 'strategy.choice'");
+    const old = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', STRATEGY: 'ai' }), db);
+    expect(old.strategy.name).toBe('momentum-v0');
+    [a, restarted, old].forEach((x) => x.engine.stop());
   });
 
   it('journals the rejection reason in words, and counts unique tokens screened', async () => {

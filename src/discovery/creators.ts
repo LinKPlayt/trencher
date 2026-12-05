@@ -43,6 +43,11 @@ export class CreatorRegistry {
   private rugsByCreator = new Map<string, RugTally>();
   private ruggedMints = new Map<string, RugEvent>();
   private observedSince: number;
+  /**
+   * Lean storage (Cloudflare Free: 100k rows written a day). When set, a feed rug is only written to SQLite
+   * if this returns true for it (a token or creator we have seen); others stay in memory until a restart.
+   */
+  persistRug?: (r: RugEvent) => boolean;
   constructor(private db?: Sql, now = Date.now()) {
     this.observedSince = now;
     if (db) this.load(now);
@@ -111,8 +116,14 @@ export class CreatorRegistry {
   // ---------- rugs ----------
 
   recordRug(r: RugEvent) {
-    const isNew = !this.ruggedMints.has(r.mint);
+    const prev = this.ruggedMints.get(r.mint);
+    const isNew = !prev;
     this.addRugMem(r);
+    // Repeats from the feed only cost a write when they add something (a creator, or "many rugged").
+    const adds = isNew || (!prev.creator && !!r.creator) || (!prev.manyRugged && r.manyRugged);
+    if (!adds) return isNew;
+    const known = !!r.creator && this.launches.has(r.creator);
+    if (this.persistRug && r.source !== 'rugcheck-report' && !known && !this.persistRug(r)) return isNew;
     this.db?.run(CreatorRegistry.INS_RUG, r.mint, r.creator ?? null, Math.round(r.ruggedAt), r.platform ?? null,
       r.timeToRugMinutes ?? null, r.liquidityPulledUsd ?? null, r.manyRugged ? 1 : 0, r.source);
     return isNew;

@@ -21,7 +21,8 @@ import { Portfolio } from './portfolio/portfolio.js';
 import { RiskManager } from './risk/riskManager.js';
 import { checkMintOnChain } from './safety/onchain.js';
 import { KeyValue, type Sql } from './store/sql.js';
-import { AiStrategy } from './strategy/ai.js';
+import type { UsageMeter } from './usage.js';
+import { AdaptiveStrategy } from './strategy/adaptive.js';
 import { MomentumStrategy } from './strategy/momentum.js';
 import type { Strategy } from './strategy/strategy.js';
 
@@ -45,14 +46,18 @@ export interface App {
   overrides: Overrides;
   push: PushHub;
   recap: DailyRecap;
-  strategies: { momentum: Strategy; ai?: Strategy };
-  /** Switch between the rules and Claude from the app; remembered across restarts. */
+  strategies: { momentum: Strategy; adaptive: AdaptiveStrategy };
+  /** Switch between the rules and the self-learning model from the app; remembered across restarts. */
   setStrategy(kind: string): Strategy;
 }
 
 export interface AppOptions {
   /** Wallet secret (64-byte key) for live mode. Falls back to config.wallet.secretKey. */
   secretKey?: string | Uint8Array;
+  /** Request/row meter (Cloudflare): the engine keeps each run within its request budget. */
+  usage?: UsageMeter;
+  /** Keep the busiest, least valuable writes in memory only (Cloudflare Free: 100k rows written a day). */
+  leanStorage?: boolean;
 }
 
 /**
@@ -67,7 +72,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   // Settings changed from the app are re-applied on top of env config before anything reads it.
   const overrides = new Overrides(sql, config);
   const journal = new Journal(sql, { shadow: config.journal.shadowTracking });
-  const discovery = createDiscovery(config, sql);
+  const discovery = createDiscovery(config, sql, { leanStorage: opts.leanStorage });
 
   let executor: Executor;
   let live: LiveExecutor | undefined;
@@ -92,16 +97,11 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   }
 
   const momentum: Strategy = new MomentumStrategy();
-  const ai: Strategy | undefined = config.strategy.anthropicApiKey ? new AiStrategy({
-    apiKey: config.strategy.anthropicApiKey,
-    model: config.strategy.aiModel,
-    minConviction: config.strategy.aiMinConviction,
-    maxCallsPerHour: config.strategy.aiMaxCallsPerHour,
-  }) : undefined;
+  const adaptive = new AdaptiveStrategy(sql, { minSamples: config.strategy.adaptiveMinSamples });
   const kv = new KeyValue(sql);
+  // A saved choice wins over the deployed STRATEGY ("ai" from older versions means rules now).
   const choice = kv.get<string>('strategy.choice') ?? config.strategy.kind;
-  if (choice === 'ai' && !ai) log.warn('AI strategy selected but ANTHROPIC_API_KEY is not set - using momentum-v0');
-  const strategy: Strategy = choice === 'ai' && ai ? ai : momentum;
+  const strategy: Strategy = choice === 'adaptive' ? adaptive : momentum;
 
   const alerter = new Alerter(config.alerts, `trencher ${config.mode}`);
   const push = new PushHub(sql);
@@ -126,15 +126,14 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
       : undefined,
     alert: (level, text) => alerter.send(level, text),
-    history, solPrice, regime, recap,
+    history, solPrice, regime, recap, usage: opts.usage,
   });
   const app: App = {
     config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap,
-    strategies: { momentum, ai },
+    strategies: { momentum, adaptive },
     setStrategy(kind: string) {
-      const next = kind === 'ai' ? ai : kind === 'momentum' ? momentum : undefined;
-      if (kind === 'ai' && !ai) throw new Error('Add an ANTHROPIC_API_KEY secret to the Worker first');
-      if (!next) throw new Error('strategy must be "momentum" or "ai"');
+      const next = kind === 'adaptive' ? adaptive : kind === 'momentum' ? momentum : undefined;
+      if (!next) throw new Error('strategy must be "momentum" or "adaptive"');
       kv.set('strategy.choice', kind);
       engine.setStrategy(next);
       app.strategy = next;

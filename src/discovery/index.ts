@@ -28,7 +28,7 @@ export interface Discovery {
   bundles?: BundleAnalyzer;
 }
 
-export function createDiscovery(cfg: Config, db: Sql): Discovery {
+export function createDiscovery(cfg: Config, db: Sql, opts: { leanStorage?: boolean } = {}): Discovery {
   const sources: DiscoverySource[] = [];
   let chain: PumpFunChainSource | undefined;
   for (const id of cfg.discovery.sources) {
@@ -48,9 +48,12 @@ export function createDiscovery(cfg: Config, db: Sql): Discovery {
     maxChecks: 12,
   });
 
-  const store = new WatchlistStore(db);
+  // Lean storage on Cloudflare Free (100k rows written a day): the busiest, least valuable writes stay in memory.
+  const lean = !!opts.leanStorage;
+  const store = new WatchlistStore(db, lean);
   watchlist.restore(store.load(maxAgeMs));
   const creators = new CreatorRegistry(db);
+  if (lean) creators.persistRug = (r) => watchlist.get(r.mint) !== undefined;
   const snipers = new SniperRegistry(db, cfg.bundles.genericSniperCreators);
   const c = watchlist.counts();
   log.info(`store: restored ${watchlist.size} watchlist entries (${c.queued} queued), ${creators.size} recent creators, ${creators.rugCount} known rugs, ${snipers.size} early-buyer wallets`);

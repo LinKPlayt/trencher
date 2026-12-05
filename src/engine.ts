@@ -21,6 +21,7 @@ import { failures } from './safety/index.js';
 import { preScreen, screenToken, type ScreenResult } from './safety/screener.js';
 import type { Decision, Strategy } from './strategy/strategy.js';
 import type { LaunchInfo, TokenSnapshot } from './types.js';
+import type { UsageMeter } from './usage.js';
 
 export interface EngineDeps {
   cfg: Config;
@@ -51,6 +52,8 @@ export interface EngineDeps {
   regime?: MarketRegime;
   /** Once-a-day summary notification. */
   recap?: DailyRecap;
+  /** Outbound-request budget per run (Cloudflare Workers Free allows 50). Absent = unlimited. */
+  usage?: UsageMeter;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -66,6 +69,8 @@ const DUST_SOL = 0.003;
 const WRITE_OFF_AFTER_FAILURES = 20;
 /** A tick running longer than this is treated as hung (a request that never returned): the next one may start. */
 const STUCK_TICK_MS = 5 * 60_000;
+/** Requests kept back each run for buying (pre-buy check + quote) after screening. */
+const ENTRY_RESERVE = 6;
 
 export interface EngineStatus {
   mode: string;
@@ -102,6 +107,8 @@ export class Engine {
   private lastGateReason = '';
   private lastRegime: Regime['state'] = 'normal';
   private preBuyBlocked = 0;
+  /** Learned outbound requests per full screening (self-calibrating; starts cautious). */
+  private screenCost = 15;
 
   constructor(private d: EngineDeps) {
     this.fetchPairs = d.fetchPairs ?? getPairsBatch;
@@ -152,7 +159,7 @@ export class Engine {
     await this.manageOpenPositions();
     this.recordEquity();
     try { this.d.recap?.maybeSend(); } catch (err) { log.debug('recap failed', { err: String(err) }); }
-    if (this.ticks % OUTCOMES_EVERY_TICKS === 1) {
+    if (this.ticks % OUTCOMES_EVERY_TICKS === 1 && this.budgetOk(3 + ENTRY_RESERVE)) {
       await this.d.outcomes?.run();
       if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) this.d.history?.prune();
     }
@@ -185,6 +192,7 @@ export class Engine {
       if (!g.ok) { log.info(`skip ${pick.symbol}: ${g.reason}`); break; }
       const size = +(this.d.risk.positionSize(pf, pick.conviction) * (regime?.sizeMult ?? 1)).toFixed(4);
       if (size < 0.005) break;
+      if (!this.budgetOk(ENTRY_RESERVE)) break;
       if (await this.enter(pick, size, byMint.get(pick.mint))) entered++;
     }
     log.info('tick done', { passed: candidates.length, buys: buys.length, entered, ...this.summary() });
@@ -226,7 +234,7 @@ export class Engine {
   private async findCandidates(): Promise<ScreenResult[]> {
     const { watchlist } = this.d.hub;
     const due = watchlist.due(Date.now(), PRESCREEN_PER_TICK).filter((e) => !this.d.portfolio.holds(e.mint));
-    if (due.length === 0) return [];
+    if (due.length === 0 || !this.budgetOk(1 + ENTRY_RESERVE)) return [];
 
     const pairs = await this.fetchPairs(due.map((e) => e.mint));
     const survivors: { entry: WatchEntry; pre: ReturnType<typeof bestMarket>; launch: LaunchInfo }[] = [];
@@ -244,6 +252,9 @@ export class Engine {
 
     const passed: ScreenResult[] = [];
     for (const { entry, pre, launch } of survivors.slice(0, this.d.cfg.discovery.maxScreensPerTick)) {
+      // Not enough request budget left for a full screening: the token stays due for the next run.
+      if (!this.budgetOk(this.screenCost + ENTRY_RESERVE)) break;
+      const before = this.d.usage?.usedThisRun ?? 0;
       if (!entry.early && this.d.earlyBlocks) {
         const early = await this.d.earlyBlocks.reconstruct(entry);
         if (early) watchlist.setEarly(entry.mint, early);
@@ -252,6 +263,10 @@ export class Engine {
         prefetched: pre, launch, creators: this.d.hub.creators,
         bundles: this.d.bundles, early: entry.early, devWallets: entry.devWallets,
       });
+      if (this.d.usage) {
+        const spent = this.d.usage.usedThisRun - before;
+        this.screenCost = spent > this.screenCost ? spent : Math.max(4, Math.round(this.screenCost * 0.9 + spent * 0.1));
+      }
       if (!entry.creator && r.snapshot.launch?.creator) entry.creator = r.snapshot.launch.creator;
       watchlist.recordCheck(entry.mint, failures(r.verdict));
       if (r.stoppedAt !== 'error') this.d.journal?.recordScreening(r, entry.graduatedAt ? 'graduation' : entry.listedAt ? 'listing' : 'launch');
@@ -290,6 +305,16 @@ export class Engine {
     const pf = this.d.portfolio;
     this.d.history?.recordEquity(pf.mode, { equitySol: pf.equitySol(), cashSol: pf.cashSol, exposureSol: pf.exposureSol(), solUsd: this.d.solPrice?.usd ?? null }, Date.now(), force);
   }
+
+  /** True if n more outbound requests fit in this run's budget (always true without a meter). */
+  private budgetOk(n: number): boolean {
+    if (!this.d.usage || this.d.usage.canSpend(n)) return true;
+    log.debug(`request budget: ${this.d.usage.usedThisRun}/${this.d.usage.budget} used, skipping optional work`);
+    return false;
+  }
+
+  /** Learned outbound requests per full screening (for the app's usage panel). */
+  get requestsPerScreening() { return this.screenCost; }
 
   private alert(level: AlertLevel, text: string) {
     try { this.d.alert?.(level, text); } catch { /* alerts must never break trading */ }
@@ -344,6 +369,8 @@ export class Engine {
       try {
         if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 1, 'rug detected (RugCheck feed)'); continue; }
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
+        // A rug alert (or a manual sell) may have sold it while we were waiting for the quote.
+        if (!pf.holds(p.mint) || this.selling.has(p.mint)) continue;
         if (p.state.valuationFailures) pf.updateState(p.mint, { valuationFailures: 0 });
         pf.mark(p.mint, value);
         const marked = pf.get(p.mint);
@@ -351,6 +378,7 @@ export class Engine {
         const action = this.d.risk.exitAction(pf.get(p.mint)!, value, { liquidityUsd: market?.liquidityUsd, priceUsd: market?.priceUsd });
         if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
+        if (!pf.holds(p.mint) || this.selling.has(p.mint)) continue;
         // A failing sell quote on a held token is itself a red flag - surface it loudly.
         const failuresNow = (p.state.valuationFailures ?? 0) + 1;
         pf.updateState(p.mint, { valuationFailures: failuresNow });

@@ -340,9 +340,10 @@
       <div class="card">
         <h2>Decision maker</h2>
         <div class="seg" id="stratSeg" role="group" aria-label="Decision maker">
-          <button data-kind="momentum">Rules</button><button data-kind="ai">Claude AI</button>
+          <button data-kind="momentum">Rules</button><button data-kind="adaptive">Self-learning</button>
         </div>
         <div id="stratText" class="muted" style="font-size: 14px; margin-top: 10px"></div>
+        <div id="stratLearn"></div>
       </div>
       <div class="card">
         <h2>Risk settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
@@ -921,20 +922,34 @@
   async function loadStrategy() { try { strat = await api('/strategy'); renderStrategy(); } catch (e) { $('stratText').textContent = e.message; } }
   function renderStrategy() {
     if (!strat) return;
-    document.querySelectorAll('#stratSeg button').forEach((b) => {
-      b.classList.toggle('on', b.dataset.kind === strat.kind);
-      b.disabled = b.dataset.kind === 'ai' && !strat.aiAvailable;
-    });
-    $('stratText').textContent = strat.kind === 'ai'
-      ? 'Claude (' + strat.model + ') reviews every token that passes the safety filters and decides whether to buy, with a written reason you can read in Activity → Decisions. It needs conviction ' + strat.minConviction + '+ to buy. Filters and risk limits still apply, and if Claude is unavailable the rules take over.'
-      : strat.aiAvailable
-        ? 'A fixed scoring rule (safety score, healthy trend, buy/sell balance, volume) picks among tokens that pass the filters. Switch to Claude to have AI make the call.'
-        : 'A fixed scoring rule picks among tokens that pass the filters. To let Claude decide instead, add an ANTHROPIC_API_KEY secret in Cloudflare (your Worker → Settings → Variables and Secrets), then come back here.';
+    document.querySelectorAll('#stratSeg button').forEach((b) => b.classList.toggle('on', b.dataset.kind === strat.kind));
+    const a = strat.adaptive;
+    $('stratText').textContent = strat.kind === 'adaptive'
+      ? (a.ready
+        ? 'A model trained on this bot\'s own results picks among tokens that pass the filters: it buys only those it rates well above what usually passes. It retrains as new results come in. Free, runs inside your Worker.'
+        : 'Self-learning is selected, but it is still learning, so the rules decide for now. It takes over by itself once it is ready.')
+      : 'A fixed scoring rule (safety score, healthy trend, buy/sell balance, volume) picks among tokens that pass the filters. Self-learning instead learns from what tokens did after the bot checked them.';
+    const kids = [];
+    if (!a.ready) {
+      kids.push(el('div', { class: 'bar' }, el('i', { style: 'width: ' + Math.min(100, Math.round(100 * a.samples / a.needed)) + '%' })),
+        el('div', { class: 'sub' }, a.why + '.'));
+    } else {
+      kids.push(el('div', { class: 'facts' },
+        el('div', {}, el('b', { class: a.auc >= 0.6 ? 'good' : '' }, a.auc.toFixed(2)), 'accuracy'),
+        el('div', {}, el('b', {}, String(a.samples)), 'outcomes'),
+        el('div', {}, el('b', {}, Math.round(a.baseRate * 100) + '%'), 'win rate'),
+        el('div', {}, el('b', {}, ago(a.trainedAt)), 'trained')));
+    }
+    if (a.drivers.length) {
+      kids.push(el('div', { class: 'sub', style: 'margin-top: 10px' }, 'What it has learned matters most:'),
+        ...a.drivers.map((d) => el('div', { class: 'item', style: 'padding: 8px 0' }, el('div', { class: 'main' }, el('div', { style: 'font-size: 15px' }, d.label)),
+          el('div', { class: 'end ' + (d.weight > 0 ? 'good' : 'bad'), style: 'font-size: 14px; font-weight: 600' }, d.weight > 0 ? 'more = better' : 'more = worse'))));
+    }
+    $('stratLearn').replaceChildren(...kids);
   }
   document.querySelectorAll('#stratSeg button').forEach((b) => b.addEventListener('click', async () => {
     if (!strat || b.dataset.kind === strat.kind || b.disabled) return;
-    if (b.dataset.kind === 'ai' && !(await confirmSheet('Let Claude decide?', 'Claude is only asked about tokens that pass every safety filter, at most ' + strat.maxCallsPerHour + ' times an hour. Usage is billed to your Anthropic account.', 'Use Claude AI'))) return;
-    try { strat = await post('/strategy', { kind: b.dataset.kind }); renderStrategy(); toast(strat.kind === 'ai' ? 'Claude is deciding now' : 'Rules are deciding now'); refresh(); }
+    try { strat = await post('/strategy', { kind: b.dataset.kind }); renderStrategy(); toast(strat.kind === 'adaptive' ? (strat.adaptive.ready ? 'Self-learning is deciding now' : 'Self-learning will take over once it is ready') : 'Rules are deciding now'); refresh(); }
     catch (e) { toast(e.message); }
   }));
 

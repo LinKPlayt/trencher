@@ -4,6 +4,9 @@
  */
 export interface SqlCursor<T> extends Iterable<T> {
   toArray(): T[];
+  /** Billed rows (read / written) so far for this statement. */
+  readonly rowsRead: number;
+  readonly rowsWritten: number;
 }
 export interface SqlStorage {
   exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): SqlCursor<T>;

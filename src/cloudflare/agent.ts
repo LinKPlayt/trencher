@@ -4,7 +4,8 @@ import { loadConfig } from '../config.js';
 import { setWebSocketFactory } from '../discovery/ws.js';
 import { buildReport } from '../journal/report.js';
 import { addLogSink, log, type LogRecord } from '../logger.js';
-import { migrate } from '../store/sql.js';
+import { KeyValue, migrate } from '../store/sql.js';
+import { FREE_LIMITS, installCountingFetch, UsageMeter, type UsageDay } from '../usage.js';
 import { DoSql } from './doSql.js';
 import type { DurableObjectState, Env } from './types.js';
 import { cfWebSocketFactory } from './websocket.js';
@@ -29,15 +30,26 @@ export class TraderAgent {
   private sql: DoSql;
   /** Set when the cron watchdog found the engine not ticking; cleared (with an all-clear alert) on the next good tick. */
   private stallAlerted = false;
+  private usage: UsageMeter;
+  private usageSavedAt = 0;
 
   constructor(private ctx: DurableObjectState, private env: Env) {
     setWebSocketFactory(cfWebSocketFactory);
     addLogSink((r) => { this.logs.push(r); if (this.logs.length > LOG_BUFFER) this.logs.splice(0, this.logs.length - LOG_BUFFER); });
     this.sql = new DoSql(ctx.storage);
+    // Count every outbound request and billed row (Cloudflare Free plan limits), from the start.
+    this.usage = new UsageMeter(40);
+    installCountingFetch(() => this.usage);
+    this.sql.onRows = (r, w) => this.usage.rows(r, w);
     void ctx.blockConcurrencyWhile(async () => {
       migrate(this.sql);
       try {
-        this.app = await createApp(loadConfig(env), this.sql);
+        const config = loadConfig(env);
+        const saved = new KeyValue(this.sql).get<{ today?: UsageDay; previous?: UsageDay }>('usage');
+        const restored = new UsageMeter(config.engine.subrequestBudget, Date.now, saved);
+        restored.rows(this.usage.snapshot().today.rowsRead, this.usage.snapshot().today.rowsWritten);
+        this.usage = restored;
+        this.app = await createApp(config, this.sql, { usage: this.usage, leanStorage: config.engine.cloudflarePlan === 'free' });
       } catch (err) {
         // Keep the object up so the dashboard can show what is wrong (e.g. missing live-mode secrets).
         this.startError = String(err);
@@ -77,9 +89,30 @@ export class TraderAgent {
     }
   }
 
+  /** Persists today's usage counters every few minutes (a write per tick would itself cost rows). */
+  private saveUsage(force = false) {
+    if (!force && Date.now() - this.usageSavedAt < 5 * 60_000) return;
+    this.usageSavedAt = Date.now();
+    const s = this.usage.snapshot();
+    try { new KeyValue(this.sql).set('usage', { today: s.today, previous: s.previous }); } catch { /* best effort */ }
+  }
+
+  private usageInfo(app: App) {
+    const s = this.usage.snapshot();
+    const t = s.today;
+    return {
+      plan: app.config.engine.cloudflarePlan, budgetPerRun: s.budget, limits: FREE_LIMITS,
+      requestsPerScreening: app.engine.requestsPerScreening,
+      today: t, previous: s.previous,
+      topWrites: [...this.sql.writesBy].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([sql, rows]) => ({ sql, rows })),
+      projected: this.usage.projected(),
+    };
+  }
+
   async alarm() {
     // Schedule the next run first, so a failing tick can never stop the loop.
     await this.ctx.storage.setAlarm(Date.now() + this.intervalMs);
+    this.usage.beginRun();
     if (!this.app) return;
     this.start();
     try {
@@ -90,14 +123,15 @@ export class TraderAgent {
     } finally {
       this.app.discovery.hub.flush();
       await this.app.alerter.flush();
+      this.saveUsage();
     }
   }
 
   private strategyInfo(app: App) {
-    const s = app.config.strategy;
+    app.strategies.adaptive.maybeTrain();
     return {
-      kind: app.strategy === app.strategies.ai ? 'ai' : 'momentum', name: app.strategy.name, aiAvailable: !!app.strategies.ai,
-      model: s.aiModel, minConviction: s.aiMinConviction, maxCallsPerHour: s.aiMaxCallsPerHour,
+      kind: app.strategy === app.strategies.adaptive ? 'adaptive' : 'momentum', name: app.strategy.name,
+      adaptive: app.strategies.adaptive.status(),
     };
   }
 
@@ -117,6 +151,7 @@ export class TraderAgent {
       equity: app.history.equity(app.config.mode, rangeMs(range)),
       discovery: app.discovery.hub.stats(),
       rpc: app.discovery.rpc.health(),
+      usage: this.usageInfo(app),
       push: { subscriptions: app.push.count },
       startingSol: app.config.wallet.paperStartingSol,
     };
@@ -126,6 +161,7 @@ export class TraderAgent {
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/api/, '');
     const app = this.app;
+    this.usage.apiRequest();
     if (path === '/ensure') { await this.ensure(); return json({ ok: true, startError: this.startError }); }
     if (!this.started && this.app) await this.ensure();
     if (!app) return json({ error: 'not initialised', startError: this.startError }, 503);
@@ -151,6 +187,7 @@ export class TraderAgent {
         case '/decisions': return json(this.sql.all('SELECT * FROM decisions ORDER BY at DESC LIMIT ?', limit));
         case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, reason FROM screenings ORDER BY at DESC LIMIT ?', limit));
         case '/strategy': return json(this.strategyInfo(app));
+        case '/usage': return json(this.usageInfo(app));
         case '/logs': return json(this.logs.slice(-limit));
         case '/overview': return json(this.overview(app, url.searchParams.get('range') ?? '24h'));
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));

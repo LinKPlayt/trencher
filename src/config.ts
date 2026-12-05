@@ -115,12 +115,10 @@ const schema = z.object({
   SHADOW_TRACKING: bool(true),
 
   // ---- Strategy ----
-  STRATEGY: z.enum(['momentum', 'ai']).default('momentum'),
-  ANTHROPIC_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('claude-opus-5-5'),
-  /** AI must be at least this sure to buy. */
-  AI_MIN_CONVICTION: num(0.6),
-  AI_MAX_CALLS_PER_HOUR: num(30),
+  /** "momentum" (fixed rules) or "adaptive" (learns from this bot's own outcomes; free, no external API). Any other value means momentum. */
+  STRATEGY: z.string().default('momentum').transform((v) => (v.trim() === 'adaptive' ? 'adaptive' as const : 'momentum' as const)),
+  /** Finished shadow outcomes the adaptive strategy needs before it may decide. */
+  ADAPTIVE_MIN_SAMPLES: num(60),
 
   // ---- Live execution ----
   /** Per-trade ceiling in live mode (code caps it further, see HARD_LIMITS in execution/live.ts). */
@@ -136,6 +134,10 @@ const schema = z.object({
 
   // ---- Engine ----
   LOOP_INTERVAL_SECONDS: num(15),
+  /** Cloudflare plan the Worker runs on. "free" keeps each run under the Free plan's 50 outbound requests. */
+  CLOUDFLARE_PLAN: z.enum(['free', 'paid']).default('free'),
+  /** Max outbound requests per engine run on Cloudflare. Default: 40 on free, 900 on paid. */
+  SUBREQUEST_BUDGET: z.coerce.number().int().min(10).max(9_000).optional(),
   JUPITER_API_URL: z.string().url().default('https://lite-api.jup.ag/swap/v1'),
   JUPITER_API_KEY: z.string().optional(),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -251,10 +253,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
     journal: { shadowTracking: p.SHADOW_TRACKING },
     strategy: {
       kind: p.STRATEGY,
-      anthropicApiKey: p.ANTHROPIC_API_KEY,
-      aiModel: p.AI_MODEL,
-      aiMinConviction: p.AI_MIN_CONVICTION,
-      aiMaxCallsPerHour: p.AI_MAX_CALLS_PER_HOUR,
+      adaptiveMinSamples: p.ADAPTIVE_MIN_SAMPLES,
     },
     alerts: {
       webhookUrl: p.ALERT_WEBHOOK_URL,
@@ -264,6 +263,8 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
     },
     engine: {
       loopIntervalSeconds: p.LOOP_INTERVAL_SECONDS,
+      cloudflarePlan: p.CLOUDFLARE_PLAN,
+      subrequestBudget: p.SUBREQUEST_BUDGET ?? (p.CLOUDFLARE_PLAN === 'free' ? 40 : 900),
       jupiterApiUrl: p.JUPITER_API_URL,
       jupiterApiKey: p.JUPITER_API_KEY,
       logLevel: p.LOG_LEVEL,
