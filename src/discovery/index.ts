@@ -50,10 +50,13 @@ export function createDiscovery(cfg: Config, db: Sql, opts: { leanStorage?: bool
 
   // Lean storage on Cloudflare Free (100k rows written a day): the busiest, least valuable writes stay in memory.
   const lean = !!opts.leanStorage;
-  const store = new WatchlistStore(db, lean);
+  const store = new WatchlistStore(db, lean, lean ? 600_000 : 0);
   watchlist.restore(store.load(maxAgeMs));
   const creators = new CreatorRegistry(db);
-  if (lean) creators.persistRug = (r) => watchlist.get(r.mint) !== undefined;
+  if (lean) {
+    creators.persistRug = (r) => watchlist.get(r.mint) !== undefined;
+    creators.persistObservedLaunches = false;
+  }
   const snipers = new SniperRegistry(db, cfg.bundles.genericSniperCreators);
   const c = watchlist.counts();
   log.info(`store: restored ${watchlist.size} watchlist entries (${c.queued} queued), ${creators.size} recent creators, ${creators.rugCount} known rugs, ${snipers.size} early-buyer wallets`);
@@ -75,7 +78,7 @@ export function createDiscovery(cfg: Config, db: Sql, opts: { leanStorage?: bool
 
   const rpc = new SolanaRpc(cfg.rpcUrls, cfg.bundles.rpcMaxRps);
   const bundles = cfg.bundles.enabled
-    ? new BundleAnalyzer(new WalletIntel(rpc, db), snipers, cfg.bundles.freshWalletTxs)
+    ? new BundleAnalyzer(Object.assign(new WalletIntel(rpc, db), lean ? { memoryOnlyCap: 50_000 } : {}), snipers, cfg.bundles.freshWalletTxs)
     : undefined;
   const earlyBlocks = cfg.bundles.enabled && cfg.bundles.earlyFromBlocks
     ? new EarlyBlockReconstructor(rpc, cfg.bundles.earlyWindowSlots, snipers)

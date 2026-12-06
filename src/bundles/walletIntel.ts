@@ -60,6 +60,9 @@ export class WalletIntel {
   private cache = new Map<string, WalletFunding>();
   private inflight = new Map<string, Promise<WalletFunding | null>>();
 
+  /** Lean storage (Cloudflare Free): keep the cache in memory only, capped at this many wallets. */
+  memoryOnlyCap?: number;
+
   constructor(private rpc: SolanaRpc, private db?: Sql, private concurrency = 4) {}
 
   private static PUT = `INSERT INTO wallets (address, funder, funded_at, funded_lamports, tx_count, first_seen_at, checked_at)
@@ -127,6 +130,11 @@ export class WalletIntel {
         if (found) { f.funder = found.funder; f.fundedLamports = found.lamports; f.fundedAt = f.firstSeenAt; }
       }
       this.cache.set(address, f);
+      if (this.memoryOnlyCap !== undefined) {
+        // Oldest first (Map keeps insertion order).
+        while (this.cache.size > this.memoryOnlyCap) this.cache.delete(this.cache.keys().next().value!);
+        return f;
+      }
       this.db?.run(WalletIntel.PUT, address, f.funder, f.fundedAt ?? null, f.fundedLamports ?? null, f.txCount, f.firstSeenAt ?? null, now);
       return f;
     } catch (err) {

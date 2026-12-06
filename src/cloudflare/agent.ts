@@ -140,7 +140,7 @@ export class TraderAgent {
 
   async alarm() {
     // Schedule the next run first, so a failing tick can never stop the loop.
-    await this.ctx.storage.setAlarm(Date.now() + this.intervalMs);
+    await this.ctx.storage.setAlarm(Date.now() + (this.app?.engine.nextDelayMs() ?? this.intervalMs));
     this.usage.beginRun();
     if (!this.app) return;
     this.start();

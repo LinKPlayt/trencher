@@ -4,7 +4,12 @@ import type { Sql } from './sql.js';
 /** Persists the watchlist to SQLite: load on start, flush changed entries periodically and on shutdown. */
 export class WatchlistStore {
   /** @param skipCurve lean storage: tokens still on the bonding curve stay in memory only (Cloudflare Free row budget). */
-  constructor(private db: Sql, private skipCurve = false) {}
+  private lastFlushAt = 0;
+  /**
+   * @param skipCurve lean storage: tokens still on the bonding curve stay in memory only (Cloudflare Free row budget).
+   * @param minFlushMs batch changes: an entry re-checked several times in this window is written once.
+   */
+  constructor(private db: Sql, private skipCurve = false, private minFlushMs = 0) {}
 
   private static UPSERT = `INSERT INTO watchlist (mint, state, next_check_at, origin_at, data, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -22,7 +27,9 @@ export class WatchlistStore {
   }
 
   /** Writes every entry changed since the last flush in one transaction. Returns rows written. */
-  flush(w: Watchlist, now = Date.now()): number {
+  flush(w: Watchlist, now = Date.now(), force = false): number {
+    if (!force && now - this.lastFlushAt < this.minFlushMs) return 0;
+    this.lastFlushAt = now;
     const mints = w.takeDirty();
     if (mints.length === 0) return 0;
     this.db.transaction(() => {

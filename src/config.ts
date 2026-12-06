@@ -136,6 +136,8 @@ const schema = z.object({
 
   // ---- Engine ----
   LOOP_INTERVAL_SECONDS: num(15),
+  /** While holding positions, check them (only them) this often, so stops react faster. 0 = every loop only. */
+  POSITION_CHECK_SECONDS: z.coerce.number().min(0).max(60).default(7),
   /** Cloudflare plan the Worker runs on. "free" keeps each run under the Free plan's 50 outbound requests. */
   CLOUDFLARE_PLAN: z.enum(['free', 'paid']).default('free'),
   /** Max outbound requests per engine run on Cloudflare. Default: 40 on free, 900 on paid. */
@@ -266,6 +268,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
     },
     engine: {
       loopIntervalSeconds: p.LOOP_INTERVAL_SECONDS,
+      positionCheckSeconds: p.POSITION_CHECK_SECONDS,
       cloudflarePlan: p.CLOUDFLARE_PLAN,
       subrequestBudget: p.SUBREQUEST_BUDGET ?? (p.CLOUDFLARE_PLAN === 'free' ? 40 : 900),
       jupiterApiUrl: p.JUPITER_API_URL,

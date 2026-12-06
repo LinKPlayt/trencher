@@ -48,7 +48,7 @@ export class MomentumStrategy implements Strategy {
     if (volLiq > 8) { s -= 0.15; why.push(`churned volume (${volLiq.toFixed(0)}x liquidity)`); }
 
     // A pool minutes old that already ran hard is the classic post-graduation pump-and-dump.
-    if (ageMin < 30 && m.priceChangeH1Pct > 60) { s -= 0.2; why.push(`fresh pump (${Math.round(ageMin)} min old, +${Math.round(m.priceChangeH1Pct)}%)`); }
+    if (ageMin < 30 && m.priceChangeH1Pct > 60) { s -= 0.35; why.push(`fresh pump (${Math.round(ageMin)} min old, +${Math.round(m.priceChangeH1Pct)}%)`); }
 
     return { conviction: Math.max(0, Math.min(1, s)), why: why.join(', ') || 'safety only' };
   }

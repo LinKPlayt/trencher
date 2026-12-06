@@ -16,7 +16,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 ```
 
 - **Strategy** (`STRATEGY`) only sees tokens that passed every hard filter. It returns `buy` or `skip` with a conviction from 0 to 1 and a rationale. Every decision is journaled.
-  - `momentum` (`momentum-v1`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend (only while buyers are still at least 45% of trades), buy pressure, and volume relative to liquidity. It subtracts for sellers dominating (under 40% buys), churned volume (over 8x liquidity in an hour) and a fresh pump (a pool under 30 minutes old already up 60%+). It buys at a conviction above 0.5.
+  - `momentum` (`momentum-v1`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend (only while buyers are still at least 45% of trades), buy pressure, and volume relative to liquidity. It subtracts for sellers dominating (under 40% buys), churned volume (over 8x liquidity in an hour) and a fresh pump (a pool under 30 minutes old already up 60%+, a heavy penalty). It buys at a conviction above 0.5.
   - `adaptive` (`adaptive-v1`): learns from this bot's own results. Free: no external API, it runs inside the Worker.
     - **Training data:** every finished shadow outcome (below), joined with the features recorded at its screening. Tokens that passed every filter count 3x, since those are what it judges.
     - **Label (a "win"):** the first take-profit (+50%) was reached and the stop (-25%) was never touched, or the token was still up 15%+ an hour later without rugging.
@@ -45,7 +45,11 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 
 - **In-app settings:** the size, position, exposure, loss-limit, stop, trailing, max-hold and liquidity-drop settings can be changed from the iPhone app within fixed bounds. They are stored in the database and override the deployed config. See [DEPLOY.md](DEPLOY.md#changing-settings).
 
+- **Screening never pauses:** while entries are closed (losing-streak cooldown, pause, full slots, market risk-off) the bot keeps checking up to 2 tokens per loop, so the journal, the Scanned view and the self-learning model keep getting data. Only the kill switch stops screening.
+
 ## Exits
+
+- **Position checks:** while holding, positions are re-priced every `POSITION_CHECK_SECONDS` (7) between full 15-second loops, so a stop reacts in seconds rather than up to 15.
 
 Every tick, each open position is valued with a live sell quote for its full size, so price impact is included. Pool liquidity comes from one batched DexScreener call. The first rule that fires wins:
 

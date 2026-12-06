@@ -142,3 +142,92 @@ describe('Engine on a request budget', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('fast position loop', () => {
+  it('checks only positions between full cycles while holding, and asks to run sooner', async () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal', POSITION_CHECK_SECONDS: '7' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    watchlist.ingest({ mint: 'NEWTOKEN', kind: 'graduation', source: 'pumpportal', platform: 'pump.fun', detectedAt: Date.now(), eventAt: Date.now() });
+    const calls: string[][] = [];
+    const fetchPairs = async (mints: string[]) => { calls.push(mints); return new Map<string, DsPair[]>(); };
+    const ex = { kind: 'paper' as const, buy: async () => ({ tokenAmountRaw: 1n, solSpent: 0.1, route: 'x' }), sell: async () => ({ solReceived: 0.1, route: 'x' }), valueOf: async () => 0.1 };
+    const engine = new Engine({ cfg, jup: {} as never, executor: ex, portfolio: pf, risk: new RiskManager(cfg.risk, controls), strategy: new MomentumStrategy(), hub: new DiscoveryHub([], watchlist), controls, fetchPairs });
+    expect(engine.nextDelayMs()).toBe(15_000); // nothing held: normal pace
+    pf.open({ mint: 'HELD', symbol: 'HELD', tokensRaw: 1_000_000n, costSol: 0.1 });
+    expect(engine.nextDelayMs()).toBe(7_000);
+    await engine.tick(); // full cycle: positions, then the due token
+    expect(calls).toEqual([['HELD'], ['NEWTOKEN']]);
+    await engine.tick(); // seconds later: positions only
+    expect(calls).toEqual([['HELD'], ['NEWTOKEN'], ['HELD']]);
+    expect(engine.status()).toMatchObject({ ticks: 1, positionChecks: 1 });
+  });
+
+  it('throttles routine position writes but always saves a new peak', () => {
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    pf.open({ mint: 'M', symbol: 'M', tokensRaw: 1_000_000n, costSol: 0.1 });
+    const saved = () => db.get<{ last_value_sol: number; peak_multiple: number }>('SELECT last_value_sol, peak_multiple FROM positions')!;
+    const t = Date.now();
+    pf.mark('M', 0.12, t);            // new peak: saved
+    expect(saved().peak_multiple).toBeCloseTo(1.2);
+    pf.mark('M', 0.11, t + 5_000);    // lower, seconds later: memory only
+    expect(saved().last_value_sol).toBeCloseTo(0.12);
+    expect(pf.get('M')!.lastValueSol).toBeCloseTo(0.11);
+    pf.mark('M', 0.13, t + 6_000);    // new peak: saved at once
+    expect(saved().peak_multiple).toBeCloseTo(1.3);
+    pf.mark('M', 0.1, t + 70_000);    // a minute later: saved
+    expect(saved().last_value_sol).toBeCloseTo(0.1);
+  });
+});
+
+describe('lean storage, round 2', () => {
+  it('keeps live-observed launches in memory but still stores RugCheck creator history', () => {
+    const db = openDb(':memory:');
+    const reg = new CreatorRegistry(db);
+    reg.persistObservedLaunches = false;
+    reg.recordLaunch('DEV', 'A', Date.now());
+    reg.recordLaunch('DEV', 'B', Date.now());
+    reg.recordHistory('DEV', [{ mint: 'OLD', createdAt: Date.now() - 3_600_000 }]);
+    expect(db.all<{ mint: string }>('SELECT mint FROM creator_launches').map((r) => r.mint)).toEqual(['OLD']);
+    expect(reg.launchesLast24h('DEV')).toBe(3); // the serial-launcher check still sees all three
+    expect(reg.profile('DEV').knownLaunches).toBe(3);
+  });
+
+  it('batches watchlist writes: re-checks within the window are written once', () => {
+    const db = openDb(':memory:');
+    const wl = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const store = new WatchlistStore(db, true, 120_000);
+    const t = Date.now();
+    wl.ingest({ mint: 'G', kind: 'graduation', source: 'pumpportal', platform: 'pump.fun', detectedAt: t, eventAt: t });
+    expect(store.flush(wl, t)).toBe(1);
+    wl.recordCheck('G', [{ id: 'min_holders', pass: false, severity: 'hard', reason: '' }], t + 1000);
+    expect(store.flush(wl, t + 1000)).toBe(0);            // inside the window: kept dirty
+    expect(store.flush(wl, t + 121_000)).toBe(1);         // written after it
+    expect(store.flush(wl, t + 121_500, true)).toBe(0);   // forced, nothing pending
+  });
+});
+
+describe('screening while entries are closed', () => {
+  async function run(setup: (c: Controls) => void) {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    setup(controls);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    watchlist.ingest({ mint: 'NEWTOKEN', kind: 'graduation', source: 'pumpportal', platform: 'pump.fun', detectedAt: Date.now(), eventAt: Date.now() });
+    const calls: string[][] = [];
+    const fetchPairs = async (mints: string[]) => { calls.push(mints); return new Map<string, DsPair[]>(); };
+    const ex = { kind: 'paper' as const, buy: async () => ({ tokenAmountRaw: 1n, solSpent: 0.1, route: 'x' }), sell: async () => ({ solReceived: 0.1, route: 'x' }), valueOf: async () => 0.1 };
+    const engine = new Engine({ cfg, jup: {} as never, executor: ex, portfolio: pf, risk: new RiskManager(cfg.risk, controls), strategy: new MomentumStrategy(), hub: new DiscoveryHub([], watchlist), controls, fetchPairs });
+    await engine.tick();
+    return calls;
+  }
+  it('keeps checking tokens (for the journal and the learner) while paused, but not under the kill switch', async () => {
+    expect(await run((c) => c.pause('test'))).toEqual([['NEWTOKEN']]);
+    expect(await run((c) => c.kill('test'))).toEqual([]);
+  });
+});

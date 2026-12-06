@@ -72,6 +72,13 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Export closed trades as CSV from the app
 - [x] Rules `momentum-v1`: no momentum credit while sellers dominate; penalties for churned volume and fresh post-graduation pumps. Nearly all-new-wallet top 10 is now a veto (from paper trades that passed every filter and rugged)
 
+## Phase 11: Faster exits, constant learning ✅
+- [x] Fast position loop: held positions re-priced every 7s between full cycles
+- [x] Screening continues while entries are closed (cooldown, pause, full, risk-off), capped at 2 per loop, so learning never stalls
+- [x] Free-plan writes cut again (live launches, wallet cache in memory; 10-minute watchlist batching; throttled position writes; unused index dropped): 12k-37k rows/day measured
+- [x] Screening budget follows the typical cost with 1.5x headroom, so more tokens are checked per run without passing Cloudflare's hard limit
+- [x] Stronger fresh-pump penalty in the rules (a pool minutes old already up 60%+)
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

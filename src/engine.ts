@@ -76,6 +76,8 @@ export interface EngineStatus {
   mode: string;
   strategy: string;
   ticks: number;
+  /** Quick position-only checks between full cycles (while holding). */
+  positionChecks: number;
   lastTickAt?: number;
   lastTickMs?: number;
   cash: number;
@@ -107,6 +109,8 @@ export class Engine {
   private lastGateReason = '';
   private lastRegime: Regime['state'] = 'normal';
   private preBuyBlocked = 0;
+  private lastFullAt = 0;
+  private positionChecks = 0;
   /** Learned outbound requests per full screening (self-calibrating; starts cautious). */
   private screenCost = 15;
 
@@ -150,7 +154,27 @@ export class Engine {
     }
   }
 
+  /** True when it is time for a full cycle; in between, only open positions are checked (fast position loop). */
+  private fullDue(now: number) {
+    return now - this.lastFullAt >= this.d.cfg.engine.loopIntervalSeconds * 1000 - 1500;
+  }
+
+  /** How long until the next cycle should run: sooner while holding positions, so stops react faster. */
+  nextDelayMs(): number {
+    const full = this.d.cfg.engine.loopIntervalSeconds * 1000;
+    const fast = this.d.cfg.engine.positionCheckSeconds * 1000;
+    return this.d.portfolio.positions.length > 0 && fast > 0 ? Math.min(full, fast) : full;
+  }
+
   private async tickInner() {
+    const now = Date.now();
+    if (!this.fullDue(now) && this.d.portfolio.positions.length > 0) {
+      this.positionChecks++;
+      await this.manageOpenPositions();
+      this.recordEquity();
+      return;
+    }
+    this.lastFullAt = now;
     this.ticks++;
     if (this.d.reconcile && this.ticks % RECONCILE_EVERY_TICKS === 1) {
       try { await this.d.reconcile(); } catch (err) { log.warn('reconcile failed', { err: String(err) }); }
@@ -167,19 +191,23 @@ export class Engine {
 
     const gate = this.d.risk.canOpen(this.d.portfolio);
     this.watchGate(gate);
-    if (!gate.ok) {
-      log.debug(`not opening new positions: ${gate.reason}`, this.summary());
-      return;
-    }
-
     const regime = this.d.regime?.current();
     if (regime) this.watchRegime(regime);
+    // The kill switch stops everything. Otherwise keep screening even while entries are closed (cooldown,
+    // pause, full slots, risk-off): the journal, the Scanned view and the self-learning model keep getting data.
+    if (this.d.controls?.state().killed) return;
+
+    // With entries closed, screening only feeds the journal and the learner: check fewer tokens per cycle.
+    const learningOnly = !gate.ok || regime?.state === 'risk-off';
+    const candidates = await this.findCandidates(learningOnly ? Math.min(2, this.d.cfg.discovery.maxScreensPerTick) : undefined);
+    if (!gate.ok) {
+      log.debug(`not opening new positions: ${gate.reason}`, { screened: candidates.length, ...this.summary() });
+      return;
+    }
     if (regime?.state === 'risk-off') {
       log.debug(`not opening new positions: market risk-off (${regime.reasons.join('; ')})`);
       return;
     }
-
-    const candidates = await this.findCandidates();
     if (candidates.length === 0) return;
     const pf = this.d.portfolio;
     const decisions = await this.decide(candidates);
@@ -231,7 +259,7 @@ export class Engine {
    * 2. One batched DexScreener call -> stage-1 pre-screen (liquidity, age, launch context). No per-token API calls.
    * 3. Full RugCheck + bundle + Jupiter screening only for survivors, capped per tick to respect rate limits.
    */
-  private async findCandidates(): Promise<ScreenResult[]> {
+  private async findCandidates(maxScreens = this.d.cfg.discovery.maxScreensPerTick): Promise<ScreenResult[]> {
     const { watchlist } = this.d.hub;
     const due = watchlist.due(Date.now(), PRESCREEN_PER_TICK).filter((e) => !this.d.portfolio.holds(e.mint));
     if (due.length === 0 || !this.budgetOk(1 + ENTRY_RESERVE)) return [];
@@ -251,9 +279,10 @@ export class Engine {
     }
 
     const passed: ScreenResult[] = [];
-    for (const { entry, pre, launch } of survivors.slice(0, this.d.cfg.discovery.maxScreensPerTick)) {
+    for (const { entry, pre, launch } of survivors.slice(0, maxScreens)) {
       // Not enough request budget left for a full screening: the token stays due for the next run.
-      if (!this.budgetOk(this.screenCost + ENTRY_RESERVE)) break;
+      // 1.5x the typical cost: an expensive screening started late must still end under Cloudflare's hard limit.
+      if (!this.budgetOk(Math.ceil(this.screenCost * 1.5) + ENTRY_RESERVE)) break;
       const before = this.d.usage?.usedThisRun ?? 0;
       if (!entry.early && this.d.earlyBlocks) {
         const early = await this.d.earlyBlocks.reconstruct(entry);
@@ -265,7 +294,9 @@ export class Engine {
       });
       if (this.d.usage) {
         const spent = this.d.usage.usedThisRun - before;
-        this.screenCost = spent > this.screenCost ? spent : Math.max(4, Math.round(this.screenCost * 0.9 + spent * 0.1));
+        // Typical cost, not the worst case: most tokens stop at the cheap early stages. The per-run budget keeps
+        // headroom under Cloudflare's hard limit for the occasional expensive one.
+        this.screenCost = Math.max(4, Math.round(this.screenCost * 0.75 + spent * 0.25));
       }
       if (!entry.creator && r.snapshot.launch?.creator) entry.creator = r.snapshot.launch.creator;
       watchlist.recordCheck(entry.mint, failures(r.verdict));
@@ -365,7 +396,7 @@ export class Engine {
     for (const p of positions) {
       if (this.selling.has(p.mint)) continue;
       const market = bestMarket(p.mint, pairs.get(p.mint) ?? []).market;
-      if (market) pf.updateState(p.mint, { lastLiquidityUsd: market.liquidityUsd, lastPriceUsd: market.priceUsd });
+      if (market) pf.updateState(p.mint, { lastLiquidityUsd: market.liquidityUsd, lastPriceUsd: market.priceUsd }, { lazy: true });
       try {
         if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 1, 'rug detected (RugCheck feed)'); continue; }
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
@@ -438,6 +469,7 @@ export class Engine {
       mode: this.d.portfolio.mode,
       strategy: this.d.strategy.name,
       ticks: this.ticks,
+      positionChecks: this.positionChecks,
       lastTickAt: this.lastTickAt,
       lastTickMs: this.lastTickMs,
       ...this.summary(),

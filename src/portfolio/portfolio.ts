@@ -1,5 +1,8 @@
 import { KeyValue, type Sql } from '../store/sql.js';
 
+/** Throttle for routine position writes (Cloudflare Free: 100k rows written a day). */
+const MARK_SAVE_MS = 60_000;
+
 export type Mode = 'paper' | 'live';
 
 /** Exit-management state carried by a position (stored as JSON in positions.data). */
@@ -142,13 +145,24 @@ export class Portfolio {
   }
 
   /** Records the current liquidation value of a position's remaining tokens. */
-  mark(mint: string, valueSol: number) {
+  /** Last time each position's mark / state was written (writes are throttled; memory is always current). */
+  private markSavedAt = new Map<number, number>();
+  private stateSavedAt = new Map<number, number>();
+
+  /**
+   * Updates a position's value. Written to the database when the peak rises (the trailing stop must
+   * survive a restart) or at most once a minute otherwise: a write per check would cost thousands of rows a day.
+   */
+  mark(mint: string, valueSol: number, now = Date.now()) {
     const p = this.get(mint);
     if (!p) return;
     const basis = remainingCost(p);
+    const prevPeak = p.peakMultiple;
     p.lastValueSol = valueSol;
     p.lastMultiple = basis > 0 ? valueSol / basis : 0;
     p.peakMultiple = Math.max(p.peakMultiple, p.lastMultiple);
+    if (p.peakMultiple <= prevPeak && now - (this.markSavedAt.get(p.id) ?? 0) < MARK_SAVE_MS) return;
+    this.markSavedAt.set(p.id, now);
     this.sql.run('UPDATE positions SET last_value_sol = ?, last_multiple = ?, peak_multiple = ? WHERE id = ?',
       p.lastValueSol, p.lastMultiple, p.peakMultiple, p.id);
   }
@@ -161,10 +175,14 @@ export class Portfolio {
     this.sql.run('UPDATE positions SET tokens_held = ? WHERE id = ?', p.tokensHeld, p.id);
   }
 
-  updateState(mint: string, patch: Partial<PositionState>) {
+  /** @param lazy cosmetic fields (last seen price / liquidity): written at most once a minute. */
+  updateState(mint: string, patch: Partial<PositionState>, opts: { lazy?: boolean; now?: number } = {}) {
     const p = this.get(mint);
     if (!p) return;
     p.state = { ...p.state, ...patch };
+    const now = opts.now ?? Date.now();
+    if (opts.lazy && now - (this.stateSavedAt.get(p.id) ?? 0) < MARK_SAVE_MS) return;
+    this.stateSavedAt.set(p.id, now);
     this.sql.run('UPDATE positions SET data = ? WHERE id = ?', JSON.stringify(p.state), p.id);
   }
 

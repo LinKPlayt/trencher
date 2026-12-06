@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -203,5 +203,9 @@ export const MIGRATIONS: Record<number, string> = {
   5: `
     -- Why a token was rejected, in words (the app's Activity -> Scanned view).
     ALTER TABLE screenings ADD COLUMN reason TEXT;
+  `,
+  6: `
+    -- Never queried (the watchlist is scheduled in memory) but updated on every watchlist write.
+    DROP INDEX IF EXISTS watchlist_due;
   `,
 };

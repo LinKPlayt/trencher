@@ -77,14 +77,14 @@ export class DiscoveryHub {
     this.rugFeed?.stop();
     this.opts.early?.stop();
     for (const t of this.timers) clearInterval(t);
-    this.flush();
+    this.flush(true);
   }
 
-  /** Persist watchlist changes now. */
-  flush() {
+  /** Persist watchlist changes (batched by the store's minimum interval unless forced). */
+  flush(force = false) {
     if (!this.opts.store) return;
     try {
-      const n = this.opts.store.flush(this.watchlist);
+      const n = this.opts.store.flush(this.watchlist, Date.now(), force);
       if (n) log.debug(`watchlist: persisted ${n} changes`);
     } catch (err) {
       log.error('watchlist flush failed', { err: String(err) });

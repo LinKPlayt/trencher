@@ -240,8 +240,8 @@ Every service the bot uses is free, and none needs an account or API key:
 The Free plan has hard daily limits; going over makes that kind of operation fail until 00:00 UTC. With `CLOUDFLARE_PLAN = "free"` (the default) the bot stays inside them:
 
 - **50 outbound requests per run.** Each engine run keeps a budget of 40. Open positions are managed first; new tokens are only screened while enough budget is left (the bot learns how many requests a screening costs, about 7 to 15), and the rest wait for the next run 15 seconds later.
-- **100,000 database rows written per day.** Tokens still on the bonding curve, and rugs of tokens the bot never saw, are kept in memory instead of the database. Measured in local runs: about 35,000 rows a day (it was about 170,000 before these changes).
-- **100,000 requests per day.** About 5,800 alarm runs a day at the 15-second loop, plus app requests.
+- **100,000 database rows written per day.** On the Free plan these stay in memory instead of the database: tokens still on the bonding curve, launches seen live, rugs of tokens the bot never saw, and the wallet-funding cache. Watchlist changes are saved every 10 minutes, and routine position updates at most once a minute (a new peak is saved at once). An unused index was dropped. Measured in local runs at busy times: 12,000 to 37,000 rows a day (it was about 125,000 to 170,000). A restart (for example a deploy) forgets the in-memory parts, which only matters for tokens it was already watching.
+- **100,000 requests per day.** About 5,800 alarm runs a day at the 15-second loop, up to about 12,000 while holding positions (they are checked every `POSITION_CHECK_SECONDS`, 7), plus app requests.
 - **5 million rows read per day.** Measured at about 160,000.
 - **13,000 GB-seconds of Durable Object time per day.** The bot's open WebSockets keep its Durable Object in memory around the clock: about 11,000 GB-s a day, inside the limit but without much headroom.
 

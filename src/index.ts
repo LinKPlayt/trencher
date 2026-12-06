@@ -35,7 +35,7 @@ while (running) {
   // Touching data/KILL engages the same kill switch the dashboard and CLI use.
   if (existsSync(KILL_FILE) && !controls.state().killed) controls.kill(`kill file ${KILL_FILE}`);
   try { await engine.tick(); } catch (err) { log.error('tick failed', { err: String(err) }); }
-  const wait = config.engine.loopIntervalSeconds * 1000 - (Date.now() - started);
+  const wait = engine.nextDelayMs() - (Date.now() - started);
   if (running && wait > 0) await new Promise((r) => setTimeout(r, wait));
 }
 engine.stop();

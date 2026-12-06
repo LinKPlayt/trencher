@@ -48,6 +48,8 @@ export class CreatorRegistry {
    * if this returns true for it (a token or creator we have seen); others stay in memory until a restart.
    */
   persistRug?: (r: RugEvent) => boolean;
+  /** Lean storage: launches seen live stay in memory (RugCheck's creator history is still stored). */
+  persistObservedLaunches = true;
   constructor(private db?: Sql, now = Date.now()) {
     this.observedSince = now;
     if (db) this.load(now);
@@ -84,6 +86,7 @@ export class CreatorRegistry {
 
   recordLaunch(creator: string, mint: string, at: number, source: LaunchSourceKind = 'observed') {
     this.addLaunchMem(creator, mint, at);
+    if (source === 'observed' && !this.persistObservedLaunches) return;
     this.db?.run(CreatorRegistry.INS_LAUNCH, creator, mint, Math.round(at), source);
   }
 
@@ -149,9 +152,10 @@ export class CreatorRegistry {
 
   profile(creator: string, now = Date.now()): CreatorProfile {
     const rug = this.rugsByCreator.get(creator);
+    const mem = this.launches.get(creator)?.size ?? 0;
     const known = this.db
-      ? this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM creator_launches WHERE creator = ?', creator)?.n ?? 0
-      : this.launches.get(creator)?.size ?? 0;
+      ? Math.max(mem, this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM creator_launches WHERE creator = ?', creator)?.n ?? 0)
+      : mem;
     return {
       creator,
       launches24h: this.launchesLast24h(creator, now),
