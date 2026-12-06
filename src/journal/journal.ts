@@ -125,8 +125,12 @@ export class Journal {
       rugged ? 1 : 0, Math.round(nextAt), done ? 1 : 0, mint);
   }
 
+  /** Keeps the journal to the last 30 days (screenings carry a features blob; nothing older is used for learning). */
   prune(now = Date.now()) {
-    this.sql.run('DELETE FROM screenings WHERE at < ?', now - SCREENINGS_KEEP_DAYS * 24 * 60 * MIN);
+    const cutoff = now - SCREENINGS_KEEP_DAYS * 24 * 60 * MIN;
+    this.sql.run('DELETE FROM screenings WHERE at < ?', cutoff);
+    this.sql.run('DELETE FROM outcomes WHERE first_at < ?', cutoff);
+    this.sql.run('DELETE FROM decisions WHERE at < ?', cutoff);
   }
 }
 

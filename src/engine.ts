@@ -67,6 +67,8 @@ const RECONCILE_EVERY_TICKS = 20;
 const DUST_SOL = 0.003;
 /** After this many consecutive failed valuations with no pool left, write the position off. */
 const WRITE_OFF_AFTER_FAILURES = 20;
+/** With a pool still present, try a market sell after this many failed valuations in a row (then every 10th). */
+const NO_PRICE_SELL_AFTER = 30;
 /** A tick running longer than this is treated as hung (a request that never returned): the next one may start. */
 const STUCK_TICK_MS = 5 * 60_000;
 /** Requests kept back each run for buying (pre-buy check + quote) after screening. */
@@ -187,7 +189,9 @@ export class Engine {
     try { this.d.recap?.maybeSend(); } catch (err) { log.debug('recap failed', { err: String(err) }); }
     if (this.ticks % OUTCOMES_EVERY_TICKS === 1 && this.budgetOk(3 + ENTRY_RESERVE)) {
       await this.d.outcomes?.run();
-      if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) this.d.history?.prune();
+      if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) {
+        try { this.d.history?.prune(); this.d.journal?.prune(); } catch (err) { log.warn('prune failed', { err: String(err) }); }
+      }
     }
     if (this.ticks % STATUS_EVERY_TICKS === 1) this.logStatus();
 
@@ -404,7 +408,7 @@ export class Engine {
           await this.exit(p.mint, 1, 'rug detected (RugCheck feed)');
           // Still held: the emergency sell failed (typically no route left). Count it like a failed valuation,
           // so a dead rugged position is eventually written off instead of being retried forever.
-          if (pf.holds(p.mint) && !this.selling.has(p.mint)) this.noteFailure(p, market, 'rug exit sell failed', true);
+          if (pf.holds(p.mint) && !this.selling.has(p.mint)) await this.noteFailure(p, market, 'rug exit sell failed', true);
           continue;
         }
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
@@ -418,7 +422,7 @@ export class Engine {
         if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
         if (!pf.holds(p.mint) || this.selling.has(p.mint)) continue;
-        this.noteFailure(p, market, String(err), false);
+        await this.noteFailure(p, market, String(err), false);
       }
     }
   }
@@ -427,7 +431,7 @@ export class Engine {
    * A held token that can't be valued or sold. After WRITE_OFF_AFTER_FAILURES in a row it is written off when
    * there is no pool left, or when it is a confirmed rug (DexScreener can keep showing a drained pool for a while).
    */
-  private noteFailure(p: Position, market: { liquidityUsd: number } | undefined, err: string, rugged: boolean) {
+  private async noteFailure(p: Position, market: { liquidityUsd: number } | undefined, err: string, rugged: boolean) {
     const pf = this.d.portfolio;
     const failuresNow = (pf.get(p.mint)?.state.valuationFailures ?? 0) + 1;
     pf.updateState(p.mint, { valuationFailures: failuresNow });
@@ -438,6 +442,16 @@ export class Engine {
       this.sellFailAlerted.delete(p.mint);
       log.error(`WRITE-OFF ${p.symbol}: ${why} for ${failuresNow} checks`, { pnlSol: +t.pnlSol.toFixed(4) });
       this.alert('critical', `WRITE-OFF ${p.symbol}: ${why} (${t.pnlSol.toFixed(4)} SOL)`);
+      return;
+    }
+    // No price but a pool is still there: the exits (stop, max hold) can't run blind forever. Once the position is
+    // past its max hold, or has gone unpriced for a long time, try selling at whatever the market gives.
+    if (!rugged && failuresNow % 10 === 0) {
+      const ageMin = (Date.now() - p.openedAt) / 60_000;
+      if (ageMin >= this.d.cfg.risk.maxHoldMinutes || failuresNow >= NO_PRICE_SELL_AFTER) {
+        const closed = await this.exit(p.mint, 1, `no price for ${failuresNow} checks: sold at market`);
+        if (closed) log.warn(`sold ${p.symbol} blind after ${failuresNow} failed valuations`, { pnlSol: +closed.pnlSol.toFixed(4) });
+      }
     }
   }
 

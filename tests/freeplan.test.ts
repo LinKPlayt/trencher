@@ -261,3 +261,47 @@ describe('rugged position whose sell keeps failing', () => {
     expect(alerts.some((a) => /WRITE-OFF RUG: rugged, no sell route/.test(a))).toBe(true);
   });
 });
+
+describe('journal growth', () => {
+  it('indexes outcomes by time (the regime check runs every minute) and keeps 30 days', async () => {
+    const { Journal } = await import('../src/journal/journal.js');
+    const db = openDb(':memory:');
+    const plan = db.all<{ detail: string }>('EXPLAIN QUERY PLAN SELECT p60, rugged, done FROM outcomes WHERE first_at >= ?', 0);
+    expect(plan.map((r) => r.detail).join(' ')).toMatch(/outcomes_first/);
+    const now = Date.now(), old = now - 31 * 86_400_000;
+    for (const [m, at] of [['OLD', old], ['NEW', now]] as const) {
+      db.run(`INSERT INTO screenings (mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails) VALUES (?, ?, ?, 'x', NULL, 1, 80, '', '')`, m, at, m);
+      db.run(`INSERT INTO outcomes (mint, first_at, verdict, reasons, price0, next_at, done) VALUES (?, ?, 'pass', '', 1, 0, 1)`, m, at);
+      db.run(`INSERT INTO decisions (mint, at, strategy, action) VALUES (?, ?, 'x', 'skip')`, m, at);
+    }
+    new Journal(db).prune(now);
+    for (const t of ['screenings', 'outcomes', 'decisions']) {
+      expect(db.all<{ mint: string }>(`SELECT mint FROM ${t}`).map((r) => r.mint)).toEqual(['NEW']);
+    }
+  });
+});
+
+describe('position that cannot be priced but still has a pool', () => {
+  it('is sold at market once it is past its max hold, instead of sitting forever', async () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal', MAX_HOLD_MINUTES: '30' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const fetchPairs = async (mints: string[]) => new Map<string, DsPair[]>(mints.map((m) => [m, [{
+      chainId: 'solana', dexId: 'raydium', pairAddress: 'P', baseToken: { address: m, symbol: 'X', name: 'X' },
+      quoteToken: { address: 'So11111111111111111111111111111111111111112', symbol: 'SOL' }, priceUsd: '0.001',
+      liquidity: { usd: 40_000 }, pairCreatedAt: Date.now() - 3_600_000,
+    } as unknown as DsPair]]));
+    const ex = { kind: 'paper' as const, buy: async () => ({ tokenAmountRaw: 1n, solSpent: 0.1, route: 'x' }),
+      sell: async () => ({ solReceived: 0.06, route: 'x' }), valueOf: async (): Promise<number> => { throw new Error('quote timeout'); } };
+    const engine = new Engine({ cfg, jup: {} as never, executor: ex, portfolio: pf, risk: new RiskManager(cfg.risk, controls),
+      strategy: new MomentumStrategy(), hub: new DiscoveryHub([], watchlist), controls, fetchPairs });
+    pf.open({ mint: 'STUCK', symbol: 'X', tokensRaw: 1_000_000n, costSol: 0.1, openedAt: Date.now() - 45 * 60_000 });
+    for (let i = 0; i < 9; i++) await engine.tick();
+    expect(pf.holds('STUCK')).toBe(true); // a short outage doesn't trigger a blind sell
+    await engine.tick();
+    expect(pf.holds('STUCK')).toBe(false);
+    expect(pf.closedTrades(1)[0]!.reason).toMatch(/no price for 10 checks/);
+  });
+});

@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -207,5 +207,10 @@ export const MIGRATIONS: Record<number, string> = {
   6: `
     -- Never queried (the watchlist is scheduled in memory) but updated on every watchlist write.
     DROP INDEX IF EXISTS watchlist_due;
+  `,
+  7: `
+    -- The market-regime check reads the last 6 hours of outcomes every minute: without this index that was a
+    -- full table scan, so rows read grew with the table (Workers Free allows 5M a day).
+    CREATE INDEX IF NOT EXISTS outcomes_first ON outcomes(first_at);
   `,
 };

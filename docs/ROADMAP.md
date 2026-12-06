@@ -92,6 +92,11 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] A rugged position whose emergency sell keeps failing is written off after 20 attempts instead of being retried every few seconds forever (it held a slot and spent requests on every check)
 - [x] "Emergency sell failed" is pushed once per position: critical alerts skip the hourly cap, so a retry loop used to send one every check
 
+## Phase 15: Bounded storage, no blind positions ✅
+- [x] Journal retention actually runs: screenings, shadow outcomes and decisions older than 30 days are deleted (the prune existed but was never called)
+- [x] Index on outcome time: the per-minute market-regime check no longer scans the whole table (rows read grew with the table)
+- [x] A position that can't be priced while its pool still exists is sold at market once past max hold (or after 30 failed checks)
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

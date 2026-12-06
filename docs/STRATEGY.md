@@ -67,7 +67,8 @@ Every tick, each open position is valued with a live sell quote for its full siz
 Exits that don't wait for a tick:
 
 - **Rug feed alert:** a held token appears in RugCheck's live rug feed. The bot sells immediately.
-- **Write-off:** no sell route for 20 checks in a row *and* either no pool left, or the token is a confirmed rug whose emergency sell keeps failing (DexScreener can show a drained pool for a while). The position is booked as a total loss, so it stops blocking capacity.
+- **Write-off:** no sell route for 20 checks in a row *and* either no pool left, or the token is a confirmed rug whose emergency sell keeps failing (DexScreener can show a drained pool for a while).
+- **No price, pool still there:** if a position can't be valued for 10 checks in a row and is past `MAX_HOLD_MINUTES` (or for 30 checks in any case), it is sold at whatever the market gives, so it can't sit open with its exits unable to run. The position is booked as a total loss, so it stops blocking capacity.
 - **Dust:** a partial sell that would leave less than 0.003 SOL sells everything instead.
 
 The ladder plus the break-even stop is the core idea. Once the first take-profit has filled, a position can no longer turn into a loss, and the rest rides with a trailing stop.
@@ -76,7 +77,7 @@ The ladder plus the break-even stop is the core idea. Once the first take-profit
 
 Tokens that passed every filter are sampled every 3 minutes for their first hour (others every 15), so the dip that would have triggered a stop is captured and the self-learning model's "win" labels stay honest.
 
-Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object storage on Cloudflare).
+Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object storage on Cloudflare). Screenings, shadow outcomes and decisions are kept for 30 days; trades and fills are kept forever.
 
 | Table | What |
 |-------|------|
