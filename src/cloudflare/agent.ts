@@ -3,6 +3,7 @@ import { createApp, type App } from '../app.js';
 import { loadConfig } from '../config.js';
 import { setWebSocketFactory } from '../discovery/ws.js';
 import { buildReport } from '../journal/report.js';
+import { parseMint, tokenInfo } from '../journal/tokenInfo.js';
 import { addLogSink, log, type LogRecord } from '../logger.js';
 import { KeyValue, migrate } from '../store/sql.js';
 import { FREE_LIMITS, installCountingFetch, UsageMeter, type UsageDay } from '../usage.js';
@@ -223,6 +224,11 @@ export class TraderAgent {
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
         case '/marks': return json(app.history.marks(Number(url.searchParams.get('id'))));
         case '/settings': return json(app.overrides.list());
+        case '/token': {
+          const mint = parseMint(url.searchParams.get('mint') ?? '');
+          if (!mint) return json({ error: 'not a Solana token address' }, 400);
+          return json({ ...tokenInfo(this.sql, app.config.mode, mint), held: app.portfolio.holds(mint), rugged: !!app.discovery.hub.creators.isRugged(mint) });
+        }
         case '/recap': return json({ ...app.recap.config(), preview: app.recap.build() });
         case '/push/key': return json({ publicKey: (await app.push.vapid()).publicKey, subscriptions: app.push.count });
       }
@@ -244,6 +250,14 @@ export class TraderAgent {
           }
         }
       } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/check') {
+      const body = (await req.json().catch(() => ({}))) as { mint?: string };
+      const mint = parseMint(String(body.mint ?? ''));
+      if (!mint) return json({ error: 'Paste a token address or a DexScreener / pump.fun link.' }, 400);
+      try { return json(await app.checkToken(mint)); }
+      catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
     if (req.method === 'POST' && path === '/strategy') {

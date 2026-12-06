@@ -20,6 +20,7 @@ import { log, setLogLevel } from './logger.js';
 import { Portfolio } from './portfolio/portfolio.js';
 import { RiskManager } from './risk/riskManager.js';
 import { checkMintOnChain } from './safety/onchain.js';
+import { screenToken, type ScreenResult } from './safety/screener.js';
 import { KeyValue, type Sql } from './store/sql.js';
 import type { UsageMeter } from './usage.js';
 import { AdaptiveStrategy } from './strategy/adaptive.js';
@@ -49,6 +50,16 @@ export interface App {
   strategies: { momentum: Strategy; adaptive: AdaptiveStrategy };
   /** Switch between the rules and the self-learning model from the app; remembered across restarts. */
   setStrategy(kind: string): Strategy;
+  /** Runs every safety filter on any token, on demand (the app's "Check a token"). Nothing is bought or journaled. */
+  checkToken(mint: string): Promise<TokenCheck>;
+}
+
+export interface TokenCheck extends ScreenResult {
+  at: number;
+  held: boolean;
+  /** The bot's own view: watchlist state, and whether the rug feed flagged it. */
+  watch?: { state: string; checks: number; lastReason?: string };
+  rugged: boolean;
 }
 
 export interface AppOptions {
@@ -116,7 +127,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const push = new PushHub(sql);
   alerter.addSink({
     active: () => push.count > 0,
-    send: (level, title, body) => push.send({ title, body, level, tag: level === 'trade' ? undefined : level, url: '/' }),
+    send: (level, title, body, url) => push.send({ title, body, level, tag: level === 'trade' ? undefined : level, url: url ?? '/' }),
   });
   const history = new History(sql);
   const solPrice = new SolPrice();
@@ -134,9 +145,11 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     preBuyCheck: config.safety.onchainPrebuyCheck
       ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
       : undefined,
-    alert: (level, text) => alerter.send(level, text),
+    alert: (level, text, mint) => alerter.send(level, text, undefined, mint ? `/?token=${encodeURIComponent(mint)}` : undefined),
     history, solPrice, regime, recap, usage: opts.usage,
   });
+  const checks = new Map<string, TokenCheck>();
+  const CHECK_CACHE_MS = 60_000;
   const app: App = {
     config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap,
     strategies: { momentum, adaptive },
@@ -148,6 +161,24 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       app.strategy = next;
       log.warn(`strategy switched to ${next.name}`);
       return next;
+    },
+    async checkToken(mint: string) {
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) throw new Error('not a Solana token address');
+      const cached = checks.get(mint);
+      if (cached && Date.now() - cached.at < CHECK_CACHE_MS) return cached;
+      const hub = discovery.hub;
+      const entry = hub.watchlist.get(mint);
+      const r = await screenToken(mint, config, jup, {
+        creators: hub.creators, bundles: discovery.bundles, full: true,
+        launch: entry ? engine.launchInfo(entry) : undefined, early: entry?.early, devWallets: entry?.devWallets,
+      });
+      const res: TokenCheck = {
+        ...r, at: Date.now(), held: portfolio.holds(mint), rugged: !!hub.creators.isRugged(mint),
+        watch: entry ? { state: entry.state, checks: entry.checks, lastReason: entry.lastReason } : undefined,
+      };
+      if (checks.size > 50) checks.clear();
+      checks.set(mint, res);
+      return res;
     },
   };
   return app;

@@ -213,6 +213,50 @@
   .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30; background: var(--ink); color: var(--page);
     padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; max-width: 90vw; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2); }
 
+  /* Token detail sheet */
+  .sheet.tall { max-height: 90vh; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; padding-top: 8px; }
+  .grab { width: 38px; height: 5px; border-radius: 999px; background: var(--line); margin: 0 auto 12px; }
+  .tok-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .tok-head .avatar { width: 48px; height: 48px; font-size: 17px; }
+  .tok-head h3 { margin: 0; font-size: 21px; }
+  .tok-head .close { margin-left: auto; width: 34px; height: 34px; border-radius: 999px; border: 0; background: var(--surface-2); color: var(--ink-2); font-size: 18px; line-height: 1; }
+  .mintline { display: flex; align-items: center; gap: 8px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-2); }
+  .mintline button { border: 0; background: var(--surface-2); color: var(--ink); border-radius: 8px; padding: 4px 9px; font-size: 12px; font-weight: 600; }
+  .linkrow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .linkrow a { display: flex; align-items: center; justify-content: center; min-height: 38px; border-radius: 10px; background: var(--surface-2); color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: none; }
+  .tok-sec { border-top: 0.5px solid var(--line); padding-top: 14px; margin-top: 14px; }
+  .tok-sec h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
+  .tok-sec h4 .right { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  .kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; }
+  .kv div { font-size: 12px; color: var(--ink-2); }
+  .kv b { display: block; font-size: 15px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kv b.good, .facts b.good, .timeline b.good { color: var(--good); } .kv b.bad, .facts b.bad, .timeline b.bad { color: var(--bad); }
+  .why { font-size: 14px; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .filt { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 0.5px solid var(--line); font-size: 14px; }
+  .filt:last-child { border-bottom: 0; }
+  .filt .ic { flex: 0 0 22px; height: 22px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+  .filt .ic.ok { background: var(--good-bg); color: var(--good); }
+  .filt .ic.no { background: var(--bad-bg); color: var(--bad); }
+  .filt .ic.soft { background: var(--warn-bg); color: var(--warn); }
+  .filt .n { font-weight: 600; }
+  .filt .r { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+  .verdict { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 12px; font-weight: 700; margin-bottom: 8px; }
+  .verdict.pass { background: var(--good-bg); color: var(--good); }
+  .verdict.fail { background: var(--bad-bg); color: var(--bad); }
+  .verdict small { display: block; font-weight: 500; color: var(--ink-2); }
+  .timeline { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; text-align: center; }
+  .timeline div { background: var(--surface-2); border-radius: 10px; padding: 8px 2px; font-size: 11px; color: var(--ink-2); }
+  .timeline b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tap { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tap:active { opacity: 0.6; }
+  .skeleton { height: 14px; border-radius: 6px; background: var(--surface-2); margin: 8px 0; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.45; } }
+
+  /* Check a token */
+  .search { display: flex; gap: 8px; }
+  .search input { flex: 1; min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 0 12px; font-size: 16px; }
+  .search .btn { min-height: 44px; }
+
   /* Pull to refresh */
   .ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--ink-2); font-size: 13px; transition: height 0.2s; }
 
@@ -268,6 +312,7 @@
         <div id="heroSub" class="muted num" style="font-size: 14px"></div>
         <div id="heroChips" class="chips"></div>
       </div>
+      <div class="card" id="homePos" hidden><h2>Holding now <span id="homePosTotal" class="right num"></span></h2><div id="homePosList" class="list"></div></div>
       <div class="card">
         <div class="spread">
           <h2 style="margin: 0">Equity curve</h2>
@@ -295,6 +340,10 @@
     </section>
 
     <section id="tab-activity" class="tab" hidden>
+      <form class="search" id="checkForm" autocomplete="off">
+        <input id="checkInput" placeholder="Check any token: paste address or link" aria-label="Token address or link" enterkeyhint="search" spellcheck="false" autocapitalize="off">
+        <button class="btn primary" type="submit">Check</button>
+      </form>
       <div class="seg" id="actSeg" style="justify-self: start">
         <button data-view="trades" class="on">Trades</button><button data-view="scanned">Scanned</button><button data-view="decisions">Decisions</button><button data-view="log">Log</button>
       </div>
@@ -509,6 +558,12 @@
     showTab((location.hash || '#home').slice(1));
     if (!data) loadCache();
     refresh();
+    // Opened from a notification about one token (/?token=<mint>): show its details.
+    const fromPush = new URLSearchParams(location.search).get('token');
+    if (fromPush && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(fromPush)) {
+      history.replaceState(null, '', location.pathname + location.hash);
+      openToken(fromPush);
+    }
     clearInterval(timer);
     timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 10000);
   }
@@ -557,7 +612,8 @@
     if (d.startError) b.push(['bad', 'Trader failed to start: ' + d.startError]);
     if (c.killed) b.push(['bad', 'Kill switch engaged (' + (c.reason || 'operator') + '). Positions are being sold. Reset it in Settings to trade again.']);
     else if (c.paused) b.push(['warn', 'Paused (' + (c.reason || 'operator') + '): no new entries; open positions are still managed.']);
-    else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + e.gate.reason]);
+    else if (!e.gate.ok && /max open positions|exposure|max entries/.test(e.gate.reason)) b.push(['info', 'Fully invested for now (' + e.gate.reason + '). New buys resume when a position closes.']);
+    else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + friendlyTimes(e.gate.reason)]);
     if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
     if (e.stuckTicks > 0) b.push(['info', 'The engine recovered from ' + e.stuckTicks + ' hung tick' + (e.stuckTicks > 1 ? 's' : '') + ' (a data source stopped answering).']);
     if (d.rpc && d.rpc.calls > 20 && d.rpc.errors / d.rpc.calls > 0.3) b.push(['bad', 'The Solana RPC is refusing requests (' + (d.rpc.lastError || 'errors') + '). Rug checks that need it fail closed, so the bot cannot buy. Set a private RPC_URL secret (a free Helius key works).']);
@@ -583,6 +639,19 @@
       fmtY: (y) => fmt(y, 3) + ' SOL', fmtX: (x) => new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
       empty: 'The curve fills in as the bot runs (a point every 5 minutes).',
     });
+
+    // Holding now: every open position at a glance (tap for details).
+    const ps = d.positions;
+    $('homePos').hidden = ps.length === 0;
+    if (ps.length) {
+      const val = ps.reduce((s, p) => s + p.lastValueSol, 0), cost = ps.reduce((s, p) => s + basisOf(p), 0);
+      $('homePosTotal').className = 'right num ' + tone(val - cost);
+      $('homePosTotal').textContent = cost > 0 ? signed(((val - cost) / cost) * 100, 1, '%') : '';
+      $('homePosList').replaceChildren(...ps.map((p) => el('div', { class: 'item tap', role: 'button', tabindex: '0', onclick: () => openToken(p.mint, { symbol: p.symbol, imageUrl: p.state.imageUrl }) },
+        avatar(p.symbol, p.state.imageUrl),
+        el('div', { class: 'main' }, el('div', { class: 't' }, p.symbol), el('div', { class: 'sub' }, 'held ' + ago(p.openedAt) + ' · peak ' + signed((p.peakMultiple - 1) * 100, 0, '%'))),
+        el('div', { class: 'end' }, el('div', { class: 't num ' + tone(p.lastMultiple - 1) }, signed((p.lastMultiple - 1) * 100, 1, '%')), el('div', { class: 'sub num' }, fmt(p.lastValueSol, 4) + ' SOL')))));
+    }
 
     // Market
     const r = e.regime;
@@ -701,7 +770,7 @@
       const move = (p.lastMultiple - 1) * 100;
       const marks = p.marks || [];
       return el('div', { class: 'card pos' },
-        el('div', { class: 'head' }, avatar(p.symbol, p.state.imageUrl),
+        el('div', { class: 'head tap', role: 'button', tabindex: '0', 'aria-label': 'Details for ' + p.symbol, onclick: () => openToken(p.mint, { symbol: p.symbol, imageUrl: p.state.imageUrl }) }, avatar(p.symbol, p.state.imageUrl),
           el('div', { class: 'main' }, el('div', { class: 'sym' }, p.symbol), el('div', { class: 'muted', style: 'font-size: 13px' }, 'held ' + ago(p.openedAt) + (p.state.breakeven ? ' · stop at entry' : ''))),
           el('div', { class: 'val' }, el('div', { class: 't num' }, fmt(p.lastValueSol, 4), el('span', { class: 'muted', style: 'font-size: 13px; font-weight: 600' }, ' SOL')), el('div', { class: 'num ' + tone(move), style: 'font-weight: 600; font-size: 14px' }, signed(move, 1, '%')))),
         el('div', { class: 'spark' }, marks.length > 1 ? sparkline(marks, 1) : el('div', { class: 'muted', style: 'font-size: 12px; padding: 14px 0' }, 'Price path appears after a minute or two.')),
@@ -733,7 +802,7 @@
     if (actView === 'trades') {
       const ts = data.trades;
       if (!ts.length) return box.replaceChildren(el('div', { class: 'empty' }, 'No closed trades yet.'));
-      box.replaceChildren(...ts.map((t) => el('div', { class: 'item' }, avatar(t.symbol, t.imageUrl),
+      box.replaceChildren(...ts.map((t) => el('div', { class: 'item tap', role: 'button', tabindex: '0', onclick: () => openToken(t.mint, { symbol: t.symbol, imageUrl: t.imageUrl }) }, avatar(t.symbol, t.imageUrl),
         el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol), el('div', { class: 'sub' }, t.reason)),
         el('div', { class: 'end' }, el('div', { class: 't ' + tone(t.pnlSol) }, signed(t.pnlSol, 4)), el('div', { class: 'sub num' }, signed(t.pnlPct, 1, '%') + ' · ' + ago(t.closedAt))))));
     } else if (actView === 'scanned') {
@@ -746,7 +815,7 @@
         const passed = latest.filter((r) => r.safe).length;
         box.replaceChildren(
           el('div', { class: 'sub', style: 'padding: 0 4px 6px' }, latest.length + ' tokens checked recently, ' + passed + ' passed every filter.'),
-          ...latest.slice(0, 50).map((r) => el('div', { class: 'item', style: 'align-items: flex-start' }, avatar(r.symbol),
+          ...latest.slice(0, 50).map((r) => el('div', { class: 'item tap', role: 'button', tabindex: '0', style: 'align-items: flex-start', onclick: () => openToken(r.mint, { symbol: r.symbol }) }, avatar(r.symbol),
             el('div', { class: 'main' },
               el('div', { class: 't' }, (r.symbol || short(r.mint)) + '  ', el('span', { class: 'badge ' + (r.safe ? 'normal' : 'risk-off'), style: 'font-size: 11px; padding: 2px 7px' }, r.safe ? 'passed' : STAGES[r.stopped_at] || 'rejected')),
               el('div', { class: 'sub', style: 'white-space: normal' }, r.safe ? 'Passed every safety filter. The decision maker then chose whether to buy (if entries were open).' : (r.reason || (r.hard_fails || '').replace(/_/g, ' ')))),
@@ -756,7 +825,7 @@
       try {
         const ds = await api('/decisions?limit=40');
         if (!ds.length) return box.replaceChildren(el('div', { class: 'empty' }, 'No decisions yet. Tokens must pass every filter before the strategy sees them.'));
-        box.replaceChildren(...ds.map((x) => el('div', { class: 'item', style: 'align-items: flex-start' },
+        box.replaceChildren(...ds.map((x) => el('div', { class: 'item tap', role: 'button', tabindex: '0', style: 'align-items: flex-start', onclick: () => openToken(x.mint, { symbol: x.symbol }) },
           el('span', { class: 'badge ' + (x.action === 'buy' ? 'normal' : ''), style: 'min-width: 52px; justify-content: center; background: var(--surface-2)' }, x.action),
           el('div', { class: 'main' }, el('div', { class: 't' }, (x.symbol || short(x.mint)) + '  ', el('span', { class: 'muted num', style: 'font-weight: 500' }, 'conviction ' + fmt(x.conviction, 2))),
             el('div', { class: 'sub', style: 'white-space: normal' }, x.rationale || '')),
@@ -776,6 +845,175 @@
   }
 
   const STAGES = { market: 'liquidity/age', risk: 'contract & holders', bundle: 'bundles & snipers', trade: 'sell test', error: 'check failed' };
+
+  // ---------- token detail sheet ----------
+  const FILTER_NAMES = {
+    min_liquidity: 'Liquidity', token_age: 'Token age', min_holders: 'Holder count', mint_authority: 'Mint authority', freeze_authority: 'Freeze authority',
+    lp_locked: 'LP locked or burned', top10_holders: 'Top 10 holders', single_holder: 'Largest holder', insiders: 'Insider networks',
+    insider_holdings: 'Insider holdings', creator_balance: 'Creator balance', creator_rugs: 'Creator rug history', serial_creator: 'Serial launcher',
+    rugcheck_score: 'RugCheck score', rugcheck_danger: 'RugCheck danger flags', token_extensions: 'Token-2022 traps', metadata_immutable: 'Metadata locked',
+    not_rugged: 'Not rugged', rug_feed: 'Rug feed', second_opinion: 'GoPlus second opinion', bundle_launch: 'Bundled launch', fresh_holders: 'Fresh-wallet holders',
+    funding_cluster: 'Common funder', funding_data: 'Funding data', dev_buy: 'Dev buy', graduation_speed: 'Graduation speed', organic_activity: 'Organic activity',
+    socials: 'Socials', sellable: 'Sell test', roundtrip_loss: 'Round-trip cost', price_impact: 'Price impact', error: 'Check failed',
+  };
+  const filterName = (id) => FILTER_NAMES[id] || String(id).replace(/_/g, ' ');
+  const pctMove = (mult) => (isNum(mult) ? signed((mult - 1) * 100, 0, '%') : '–');
+  const dur = (ms) => { if (!isNum(ms)) return '–'; const m = Math.round(ms / 60000); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : Math.floor(m / 1440) + 'd ' + Math.floor((m % 1440) / 60) + 'h'; };
+  const when = (t) => (t ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
+  /** "until 2026-12-06T21:24:26.857Z" -> "until 9:24 PM (in 3 min)". */
+  const friendlyTimes = (s) => String(s || '').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (iso) => {
+    const t = Date.parse(iso), mins = Math.round((t - Date.now()) / 60000);
+    const clock = new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return clock + (mins > 0 ? ' (in ' + (mins < 60 ? mins + ' min' : dur(mins * 60000)) + ')' : '');
+  });
+
+  function openSheet(content) {
+    let onKey;
+    const close = () => { scrim.remove(); document.removeEventListener('keydown', onKey); };
+    const scrim = el('div', { class: 'scrim', onclick: (e) => { if (e.target === scrim) close(); } },
+      el('div', { class: 'sheet tall', role: 'dialog', 'aria-modal': 'true' }, el('div', { class: 'grab' }), content));
+    onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    document.body.append(scrim);
+    return close;
+  }
+
+  async function openToken(mint, hint, autoCheck) {
+    hint = hint || {};
+    const body = el('div');
+    const close = openSheet(body);
+    const st = { info: null, check: null, checking: false };
+    const runCheck = async () => {
+      st.checking = true; draw();
+      try { st.check = await post('/check', { mint }); } catch (e) { st.check = { error: e.message }; }
+      st.checking = false; draw();
+    };
+    const draw = () => body.replaceChildren(...tokenView(mint, hint, st, runCheck, close));
+    draw();
+    try { st.info = await api('/token?mint=' + encodeURIComponent(mint)); } catch (e) { st.info = { error: e.message }; }
+    draw();
+    if (autoCheck) runCheck();
+  }
+
+  function tokenView(mint, hint, st, runCheck, close) {
+    const info = st.info || {}, check = st.check && !st.check.error ? st.check : null;
+    const snap = check ? check.snapshot : null;
+    const symbol = (snap && snap.symbol !== '?' && snap.symbol) || info.symbol || hint.symbol || short(mint);
+    const image = (snap && snap.market && snap.market.imageUrl) || info.imageUrl || hint.imageUrl;
+    const trades = info.trades || [];
+    const held = info.held || (check && check.held);
+    const tags = [];
+    if (held) tags.push(el('span', { class: 'pill', style: 'background: var(--accent); color: #fff' }, 'Holding'));
+    if (info.rugged || (check && check.rugged)) tags.push(el('span', { class: 'pill', style: 'background: var(--bad-bg); color: var(--bad)' }, 'Rugged'));
+    if (!held && trades.length) tags.push(el('span', { class: 'pill' }, 'Traded ' + trades.length + 'x'));
+    const out = [];
+
+    out.push(el('div', { class: 'tok-head' }, avatar(symbol, image),
+      el('div', { style: 'min-width: 0' }, el('h3', null, symbol), el('div', { class: 'muted', style: 'font-size: 13px; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px' }, (snap && snap.name !== '?' ? snap.name : ''), ...tags)),
+      el('button', { class: 'close', 'aria-label': 'Close', onclick: close }, '×')));
+    out.push(el('div', { class: 'mintline' }, el('span', { style: 'overflow: hidden; text-overflow: ellipsis' }, mint),
+      el('button', { onclick: async (e) => { try { await navigator.clipboard.writeText(mint); e.target.textContent = 'Copied'; } catch { toast('Copy failed'); } } }, 'Copy')));
+    const link = (label, href) => el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
+    out.push(el('div', { class: 'linkrow' },
+      link('Chart', 'https://dexscreener.com/solana/' + encodeURIComponent(mint)), link('RugCheck', 'https://rugcheck.xyz/tokens/' + encodeURIComponent(mint)),
+      link('Solscan', 'https://solscan.io/token/' + encodeURIComponent(mint)), link('Birdeye', 'https://birdeye.so/token/' + encodeURIComponent(mint) + '?chain=solana')));
+    if (st.info && st.info.error) out.push(el('p', { class: 'bad', style: 'font-size: 14px' }, st.info.error));
+
+    // Trades in this token
+    for (const t of trades) out.push(tradeSection(t, mint));
+
+    // Safety
+    const sec = el('div', { class: 'tok-sec' }, el('h4', null, 'Safety check', el('span', { class: 'right' },
+      el('button', { class: 'btn', style: 'min-height: 30px; padding: 0 10px; font-size: 13px', disabled: st.checking, onclick: runCheck }, st.checking ? 'Checking…' : check ? 'Re-check' : 'Run full check'))));
+    if (st.checking && !check) sec.append(el('div', { class: 'muted', style: 'font-size: 14px' }, 'Running every filter: market, contract and holders, bundles and snipers, and a sell test. Takes a few seconds.'), el('div', { class: 'skeleton' }), el('div', { class: 'skeleton', style: 'width: 70%' }));
+    else if (st.check && st.check.error) sec.append(el('p', { class: 'bad', style: 'font-size: 14px; margin: 0' }, st.check.error));
+    else if (check) sec.append(...checkView(check));
+    else {
+      const last = (info.screenings || [])[0];
+      if (last) sec.append(el('div', { class: 'verdict ' + (last.safe ? 'pass' : 'fail') }, last.safe ? '✓' : '✕',
+        el('div', null, last.safe ? 'Passed every filter' : 'Rejected: ' + (STAGES[last.stopped_at] || 'filters'), el('small', null, 'Bot\'s check ' + ago(last.at) + ' ago' + (info.screenings.length > 1 ? ' · checked ' + info.screenings.length + 'x' : '')))),
+        ...(last.safe ? [] : [el('div', { class: 'why' }, last.reason || (last.hard_fails || '').split(',').map(filterName).join(', '))]));
+      else if (st.info) sec.append(el('div', { class: 'muted', style: 'font-size: 14px' }, 'The bot hasn\'t screened this token. Run a full check to see every filter.'));
+      else sec.append(el('div', { class: 'skeleton' }));
+    }
+    out.push(sec);
+
+    // What happened after the bot screened it
+    const o = info.outcome;
+    if (o) {
+      out.push(el('div', { class: 'tok-sec' }, el('h4', null, 'Since the bot screened it', el('span', { class: 'right muted', style: 'font-size: 12px' }, when(o.first_at))),
+        el('div', { class: 'timeline' },
+          ...[['15m', o.p15], ['1h', o.p60], ['4h', o.p240], ['Peak', o.max_mult], ['Low', o.min_mult]].map(([l, v]) => el('div', null, l, el('b', { class: isNum(v) ? tone(v - 1) : '' }, pctMove(v))))),
+        el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, (o.verdict === 'pass' ? 'Passed the filters. ' : 'Rejected by the filters. ') + (o.rugged ? 'It rugged afterwards.' : o.done ? 'Tracking finished after 4 hours.' : 'Still being tracked.'))));
+    }
+
+    // Decisions
+    const ds = info.decisions || [];
+    if (ds.length) out.push(el('div', { class: 'tok-sec' }, el('h4', null, 'Decisions'),
+      ...ds.map((x) => el('div', { class: 'filt' }, el('span', { class: 'ic ' + (x.action === 'buy' ? 'ok' : 'soft') }, x.action === 'buy' ? '↑' : '–'),
+        el('div', null, el('div', { class: 'n' }, (x.action === 'buy' ? 'Buy' : 'Skip') + ' · conviction ' + fmt(x.conviction, 2), el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + ago(x.at))), el('div', { class: 'r' }, x.rationale || ''))))));
+    return out;
+  }
+
+  function tradeSection(t, mint) {
+    const open = t.status === 'open';
+    const pos = open && data ? data.positions.find((p) => p.id === t.id) : null;
+    const value = pos ? pos.lastValueSol : null;
+    const pnl = open ? (isNum(value) ? value + t.realizedSol - t.costSol : null) : t.pnlSol;
+    const chart = el('div', { class: 'chart', style: 'margin-top: 10px' }, el('div', { class: 'skeleton' }));
+    api('/marks?id=' + t.id).then((ms) => lineChart(chart, ms.map((m) => ({ x: m.at, y: m.mult })), {
+      height: 130, baseline: 1, empty: 'No price path recorded.', fmtY: (y) => signed((y - 1) * 100, 1, '%'), fmtX: (x) => new Date(x).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+    })).catch(() => chart.replaceChildren());
+    const sells = t.fills.filter((f) => f.side === 'sell');
+    return el('div', { class: 'tok-sec' },
+      el('h4', null, open ? 'Open position' : 'Trade', el('span', { class: 'right num ' + tone(pnl), style: 'font-size: 15px; font-weight: 700' }, isNum(pnl) ? signed(pnl, 4, ' SOL') + ' (' + signed((pnl / t.costSol) * 100, 1, '%') + ')' : '')),
+      el('div', { class: 'kv' },
+        el('div', null, 'Spent', el('b', null, fmt(t.costSol, 4))),
+        el('div', null, open ? 'Value now' : 'Got back', el('b', null, fmt(open ? value : t.realizedSol, 4))),
+        el('div', null, 'Held', el('b', null, dur((t.closedAt || Date.now()) - t.openedAt))),
+        el('div', null, 'Peak', el('b', { class: tone(t.peakMultiple - 1) }, pctMove(t.peakMultiple))),
+        el('div', null, 'Bought', el('b', null, when(t.openedAt))),
+        el('div', null, 'Decided by', el('b', null, (t.strategy || '–').replace(/-v\d+$/, '') + (isNum(t.conviction) ? ' ' + fmt(t.conviction, 2) : '')))),
+      chart,
+      t.entryReason ? el('div', { class: 'why' }, el('b', null, 'Why it bought: '), t.entryReason) : null,
+      sells.length ? el('div', { class: 'why' }, el('b', null, 'Sells: '), sells.map((f) => fmt(f.sol, 4) + ' SOL · ' + (f.reason || '') + ' · ' + when(f.at)).join('\n')) : null,
+      !open && t.exitReason && !sells.length ? el('div', { class: 'why' }, el('b', null, 'Exit: '), t.exitReason) : null,
+      pos ? el('button', { class: 'btn danger block', style: 'margin-top: 10px', onclick: () => sell(pos) }, 'Sell all now') : null);
+  }
+
+  function checkView(c) {
+    const v = c.verdict, m = c.snapshot.market, tr = c.snapshot.tradability;
+    const fails = v.results.filter((r) => !r.pass), passes = v.results.filter((r) => r.pass);
+    const hardFails = fails.filter((r) => r.severity === 'hard'), softFails = fails.filter((r) => r.severity === 'soft');
+    const row = (r) => el('div', { class: 'filt' }, el('span', { class: 'ic ' + (r.pass ? 'ok' : r.severity === 'hard' ? 'no' : 'soft') }, r.pass ? '✓' : r.severity === 'hard' ? '✕' : '!'),
+      el('div', null, el('div', { class: 'n' }, filterName(r.id)), el('div', { class: 'r' }, r.reason)));
+    const out = [el('div', { class: 'verdict ' + (v.safe ? 'pass' : 'fail') }, v.safe ? '✓' : '✕',
+      el('div', null, v.safe ? 'Passes every filter · score ' + v.score : hardFails.length + ' blocking problem' + (hardFails.length === 1 ? '' : 's'),
+        el('small', null, v.safe ? (softFails.length ? softFails.length + ' minor warning' + (softFails.length === 1 ? '' : 's') + '. The bot could buy it if the decision maker agrees.' : 'The bot could buy it if the decision maker agrees.') : 'The bot would not buy this. First problem: ' + (STAGES[c.stoppedAt] || 'filters') + '.')))];
+    if (m) out.push(el('div', { class: 'kv', style: 'margin: 6px 0 10px' },
+      el('div', null, 'Price', el('b', null, m.priceUsd < 0.01 ? '$' + m.priceUsd.toPrecision(3) : usd(m.priceUsd))),
+      el('div', null, 'Liquidity', el('b', null, compactUsd(m.liquidityUsd))),
+      el('div', null, 'Market cap', el('b', null, compactUsd(m.marketCapUsd || m.fdvUsd))),
+      el('div', null, '1h change', el('b', { class: tone(m.priceChangeH1Pct) }, signed(m.priceChangeH1Pct, 0, '%'))),
+      el('div', null, '1h volume', el('b', null, compactUsd(m.volumeH1Usd))),
+      el('div', null, 'Age', el('b', null, m.pairCreatedAt ? dur(Date.now() - m.pairCreatedAt) : '–'))));
+    if (tr) out.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-bottom: 8px' }, 'Sell test at your position size: ' + (tr.sellable ? 'round trip costs ' + fmt(tr.roundTripLossPct, 1) + '%' : 'cannot sell (' + (tr.error || 'no route') + ')') + '.'));
+    out.push(...hardFails.map(row), ...softFails.map(row));
+    if (passes.length) out.push(el('details', { style: 'margin-top: 6px' }, el('summary', { class: 'muted', style: 'font-size: 14px; padding: 6px 0; cursor: pointer' }, passes.length + ' filters passed'), ...passes.map(row)));
+    if (c.watch) out.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, 'On the bot\'s watchlist: ' + c.watch.state + ', checked ' + c.watch.checks + 'x.'));
+    out.push(el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 8px' }, 'Checked ' + new Date(c.at).toLocaleTimeString() + '. Results are cached for a minute.'));
+    return out;
+  }
+
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('tap')) e.target.click(); });
+  $('checkForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = $('checkInput').value.trim();
+    const all = raw.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/g);
+    if (!all) return toast('Paste a token address or a DexScreener / pump.fun link');
+    $('checkInput').blur();
+    openToken(all[all.length - 1], {}, true);
+  });
 
   // ---------- insights ----------
   function renderInsights() {

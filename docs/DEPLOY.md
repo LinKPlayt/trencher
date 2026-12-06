@@ -123,11 +123,13 @@ The Home Screen icon shows a badge with the number of unread alerts; it clears w
 
 ### What the app shows
 
-- **Home:** equity in SOL and USD, PnL today, 30 days and since start; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
+- **Home:** equity in SOL and USD, PnL today, 30 days and since start; **Holding now**, every open position at a glance; the equity curve (24H, 7D, 30D, ALL; drag to read any point); the market regime; go-live progress; win rate, profit factor and average trade.
 - **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
-- **Activity:** closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
+- **Activity:** a **Check any token** box at the top (paste an address or a DexScreener, pump.fun or Solscan link): it runs every safety filter on demand and shows each one passed or failed, the market numbers and the sell test. Nothing is bought. Below it: closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
 - **Insights:** the go-live checklist, performance (with **Export CSV** of every closed trade), exits by reason, shadow outcomes, filter quality, discovery source health, and **Cloudflare usage** against the Free plan's limits.
 - **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, and risk settings.
+
+**Tap any token** (a position, a trade, a scanned token or a decision) for its details: links to DexScreener, RugCheck, Solscan and Birdeye; for trades, what was spent and got back, the hold time, the peak, the price path, why it bought and every sell; the bot's last safety verdict with a **Run full check** button; what the token did after the bot screened it (15 min, 1 h, 4 h, peak, low); and every buy/skip decision with its reasons. Tapping a trade notification opens that token's details.
 
 Pull down to refresh. The app follows the phone's light or dark mode. With no connection it opens with the last data it saw, and says how old it is.
 

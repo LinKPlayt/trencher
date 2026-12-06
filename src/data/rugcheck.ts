@@ -93,7 +93,8 @@ export function normaliseReport(r: RugcheckReport, extraPoolAddresses: string[] 
     totalMarketLiquidityUsd: r.totalMarketLiquidity ?? 0,
     creator: r.creator,
     creatorBalancePct: supply > 0 ? ((r.creatorBalance ?? 0) / supply) * 100 : 0,
-    insiderNetworkPct: supply > 0 ? (insiderTokens / supply) * 100 : 0,
+    // Networks can share wallets, so their sums can pass 100%: cap it (it is a share of supply).
+    insiderNetworkPct: supply > 0 ? Math.min(100, (insiderTokens / supply) * 100) : 0,
     launchpad: r.launchpad?.platform,
   };
 }

@@ -15,7 +15,8 @@ export interface AlertConfig {
 /** Extra delivery channel, e.g. Web Push to the iPhone app. */
 export interface AlertSink {
   active: () => boolean;
-  send: (level: AlertLevel, title: string, body: string) => Promise<unknown>;
+  /** `url`: where tapping the notification goes (e.g. one token's details). */
+  send: (level: AlertLevel, title: string, body: string, url?: string) => Promise<unknown>;
 }
 
 /**
@@ -36,7 +37,7 @@ export class Alerter {
   private get chatEnabled() { return !!(this.cfg.webhookUrl || (this.cfg.telegramBotToken && this.cfg.telegramChatId)); }
   get enabled() { return this.chatEnabled || this.sinks.some((s) => s.active()); }
 
-  send(level: AlertLevel, text: string, customTitle?: string) {
+  send(level: AlertLevel, text: string, customTitle?: string, url?: string) {
     if (!this.enabled) return;
     if (level === 'trade' && this.cfg.level === 'important') return;
     const now = Date.now();
@@ -47,7 +48,7 @@ export class Alerter {
     const title = customTitle ?? (level === 'critical' ? 'Action needed' : level === 'warn' ? 'Heads up' : level === 'info' ? 'trencher' : 'Trade');
     const jobs: Promise<unknown>[] = [];
     if (this.chatEnabled) jobs.push(this.deliver(msg));
-    for (const s of this.sinks) if (s.active()) jobs.push(s.send(level, title, text.slice(0, 300)));
+    for (const s of this.sinks) if (s.active()) jobs.push(s.send(level, title, text.slice(0, 300), url));
     const p = Promise.all(jobs).then(() => undefined).catch((err) => log.debug('alert delivery failed', { err: String(err) }));
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));

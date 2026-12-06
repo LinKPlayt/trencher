@@ -29,6 +29,11 @@ export interface ScreenContext {
   /** First-blocks trading record, if the launch was observed on chain. */
   early?: EarlyActivity;
   devWallets?: string[];
+  /**
+   * Run every stage even after a hard fail (the app's "Check a token"): a complete report instead of stopping
+   * at the first problem. `stoppedAt` still names the first stage that failed.
+   */
+  full?: boolean;
 }
 
 const STAGE1 = [...MARKET_FILTERS, ...LAUNCH_FILTERS];
@@ -67,11 +72,17 @@ export function preScreen(snapshot: TokenSnapshot, cfg: Config): SafetyVerdict {
 export async function screenToken(mint: string, cfg: Config, jup: JupiterClient, ctx: ScreenContext = {}): Promise<ScreenResult> {
   const snapshot: TokenSnapshot = { mint, symbol: '?', name: '?', fetchedAt: Date.now(), launch: ctx.launch };
 
+  let firstStop: ScreenResult['stoppedAt'];
+  /** True when screening should stop here (never in a full report). */
+  const stop = (v: SafetyVerdict, stage: NonNullable<ScreenResult['stoppedAt']>) => {
+    if (!v.safe) firstStop ??= stage;
+    return !v.safe && !ctx.full;
+  };
   try {
     const { market, symbol, name } = ctx.prefetched ?? bestMarket(mint, await getPairs(mint));
     Object.assign(snapshot, { market, symbol: symbol ?? '?', name: name ?? '?' });
     let v = evaluate(snapshot, cfg.safety, STAGE1);
-    if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'market' };
+    if (stop(v, 'market')) return { snapshot, verdict: v, stoppedAt: 'market' };
 
     // RugCheck and the GoPlus second opinion in parallel.
     const [report, second] = await Promise.all([getReport(mint), cfg.safety.goplusCheck ? goPlusCheck(mint) : undefined]);
@@ -79,18 +90,22 @@ export async function screenToken(mint: string, cfg: Config, jup: JupiterClient,
     snapshot.risk = normaliseReport(report, market ? [market.pairAddress] : []);
     snapshot.launch = learnFromReport(mint, snapshot, report, ctx);
     v = evaluate(snapshot, cfg.safety, STAGE2);
-    if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'risk' };
+    if (stop(v, 'risk')) return { snapshot, verdict: v, stoppedAt: 'risk' };
 
     if (ctx.bundles) {
       const dev = [...new Set([...(ctx.devWallets ?? []), ...(snapshot.launch?.creator ? [snapshot.launch.creator] : [])])];
       snapshot.bundle = await ctx.bundles.analyze(realHolders(snapshot), ctx.early, dev);
       v = evaluate(snapshot, cfg.safety, STAGE2B);
-      if (!v.safe) return { snapshot, verdict: v, stoppedAt: 'bundle' };
+      if (stop(v, 'bundle')) return { snapshot, verdict: v, stoppedAt: 'bundle' };
     }
 
-    snapshot.tradability = await jup.roundTrip(mint, cfg.risk.positionSizeSol, cfg.risk.slippageBps);
+    try {
+      snapshot.tradability = await jup.roundTrip(mint, cfg.risk.positionSizeSol, cfg.risk.slippageBps);
+    } catch (err) {
+      if (!ctx.full) throw err; // a full report shows "not simulated" instead of losing everything
+    }
     v = evaluate(snapshot, cfg.safety, STAGE3);
-    return { snapshot, verdict: v, stoppedAt: v.safe ? undefined : 'trade' };
+    return { snapshot, verdict: v, stoppedAt: v.safe ? undefined : (firstStop ?? 'trade') };
   } catch (err) {
     log.warn('screen error', { mint, err: String(err) });
     return {

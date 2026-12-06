@@ -97,6 +97,13 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Index on outcome time: the per-minute market-regime check no longer scans the whole table (rows read grew with the table)
 - [x] A position that can't be priced while its pool still exists is sold at market once past max hold (or after 30 failed checks)
 
+## Phase 16: Token details and on-demand checks ✅
+- [x] Tap any token (position, trade, scanned, decision) for a detail sheet: links, trade breakdown with price path, why it bought, every sell, last verdict, post-screening outcome and decisions
+- [x] Check any token: paste an address or link, every safety filter runs (a full report, not stopping at the first fail), nothing is bought
+- [x] "Holding now" on Home; trade notifications open the token they are about
+- [x] Readable times in banners ("until 9:24 PM (in 3 min)"); a calm note instead of a warning when the bot is simply fully invested
+- [x] Insider-network share capped at 100% (RugCheck's networks overlap and were double-counted, e.g. "141%")
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

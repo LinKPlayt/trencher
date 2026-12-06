@@ -44,7 +44,8 @@ export interface EngineDeps {
   /** Last-moment on-chain check before a buy; returns reasons to refuse (empty = OK). Throwing also refuses. */
   preBuyCheck?: (mint: string) => Promise<string[]>;
   /** Push notifications (trades, rug exits, gate closing). */
-  alert?: (level: AlertLevel, text: string) => void;
+  /** `mint`, when the alert is about one token: tapping the notification opens that token in the app. */
+  alert?: (level: AlertLevel, text: string, mint?: string) => void;
   /** Equity curve and position price paths for the app. */
   history?: History;
   solPrice?: SolPrice;
@@ -124,7 +125,7 @@ export class Engine {
       this.d.journal?.markRugged(r.mint);
       if (!this.d.portfolio.holds(r.mint)) return;
       log.warn(`RUG ALERT on held token ${r.mint} - emergency exit`, { creator: r.creator, liquidityPulledUsd: r.liquidityPulledUsd });
-      this.alert('critical', `Rug alert on held token ${this.d.portfolio.get(r.mint)?.symbol ?? r.mint} - emergency exit`);
+      this.alert('critical', `Rug alert on held token ${this.d.portfolio.get(r.mint)?.symbol ?? r.mint} - emergency exit`, r.mint);
       void this.exit(r.mint, 1, 'rug detected (RugCheck feed)');
     });
   }
@@ -353,8 +354,8 @@ export class Engine {
   /** Learned outbound requests per full screening (for the app's usage panel). */
   get requestsPerScreening() { return this.screenCost; }
 
-  private alert(level: AlertLevel, text: string) {
-    try { this.d.alert?.(level, text); } catch { /* alerts must never break trading */ }
+  private alert(level: AlertLevel, text: string, mint?: string) {
+    try { this.d.alert?.(level, text, mint); } catch { /* alerts must never break trading */ }
   }
 
   private async enter(pick: Decision, size: number, screened?: ScreenResult): Promise<boolean> {
@@ -382,7 +383,7 @@ export class Engine {
       this.d.hub.watchlist.drop(mint, 'bought');
       this.recordEquity(true);
       log.info(`BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL`, { mint, conviction: +pick.conviction.toFixed(2), route: fill.route, sig: fill.signature, why: pick.rationale });
-      this.alert('trade', `BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL (conviction ${pick.conviction.toFixed(2)}) - ${pick.rationale.slice(0, 200)}`);
+      this.alert('trade', `BUY ${symbol} ${fill.solSpent.toFixed(4)} SOL (conviction ${pick.conviction.toFixed(2)}) - ${pick.rationale.slice(0, 200)}`, mint);
       return true;
     } catch (err) {
       log.warn(`buy failed ${symbol}`, { mint, err: String(err) });
@@ -441,7 +442,7 @@ export class Engine {
       const t = pf.writeOff(p.mint, why);
       this.sellFailAlerted.delete(p.mint);
       log.error(`WRITE-OFF ${p.symbol}: ${why} for ${failuresNow} checks`, { pnlSol: +t.pnlSol.toFixed(4) });
-      this.alert('critical', `WRITE-OFF ${p.symbol}: ${why} (${t.pnlSol.toFixed(4)} SOL)`);
+      this.alert('critical', `WRITE-OFF ${p.symbol}: ${why} (${t.pnlSol.toFixed(4)} SOL)`, p.mint);
       return;
     }
     // No price but a pool is still there: the exits (stop, max hold) can't run blind forever. Once the position is
@@ -475,7 +476,7 @@ export class Engine {
         this.recordEquity(true);
         log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +closed.pnlSol.toFixed(4), pnlPct: +closed.pnlPct.toFixed(1), sig: fill.signature });
         const sign = closed.pnlSol >= 0 ? '+' : '';
-        this.alert(/rug|liquidity/.test(reason) ? 'warn' : 'trade', `SELL ${p.symbol}: ${reason} | ${sign}${closed.pnlSol.toFixed(4)} SOL (${sign}${closed.pnlPct.toFixed(1)}%)`);
+        this.alert(/rug|liquidity/.test(reason) ? 'warn' : 'trade', `SELL ${p.symbol}: ${reason} | ${sign}${closed.pnlSol.toFixed(4)} SOL (${sign}${closed.pnlPct.toFixed(1)}%)`, mint);
       } else {
         if (tpLevel) pf.updateState(mint, { tpFilled: tpLevel, breakeven: p.state.breakeven || this.d.cfg.risk.breakevenAfterTp });
         log.info(`SELL ${(fraction * 100).toFixed(0)}% ${p.symbol} ${reason}`, { solReceived: +fill.solReceived.toFixed(4), sig: fill.signature });
@@ -486,7 +487,7 @@ export class Engine {
       // Critical alerts skip the hourly cap, and this sell is retried every few seconds: alert once per position.
       if (fraction === 1 && /rug|kill|liquidity/.test(reason) && !this.sellFailAlerted.has(mint)) {
         this.sellFailAlerted.add(mint);
-        this.alert('critical', `Emergency sell FAILED for ${p.symbol} (${reason}): ${String(err).slice(0, 200)}. Retrying.`);
+        this.alert('critical', `Emergency sell FAILED for ${p.symbol} (${reason}): ${String(err).slice(0, 200)}. Retrying.`, mint);
       }
       return null;
     } finally {
