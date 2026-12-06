@@ -177,7 +177,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
         watch: entry ? { state: entry.state, checks: entry.checks, lastReason: entry.lastReason } : undefined,
       };
       if (checks.size > 50) checks.clear();
-      checks.set(mint, res);
+      if (r.stoppedAt !== 'error') checks.set(mint, res); // a failed check (timeout, API down) can be retried at once
       return res;
     },
   };
