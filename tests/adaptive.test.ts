@@ -105,3 +105,35 @@ describe('adaptive (self-learning) strategy', () => {
     expect((await s.decide([candidate('Y', 300, 100)], ctx))[0]!.data).toMatchObject({ fallback: 'momentum' });
   });
 });
+
+describe('learning data quality and readiness', () => {
+  it('samples passed tokens every 3 minutes in their first hour, rejected ones every 15', async () => {
+    const { Journal } = await import('../src/journal/journal.js');
+    const db = openDb(':memory:');
+    const j = new Journal(db);
+    const t = Date.now();
+    const pass = candidate('PASS', 300, 100);
+    const rej = { ...candidate('REJ', 300, 100), verdict: { mint: 'REJ', safe: false, score: 40, results: [] } };
+    j.recordScreening(pass, 'graduation', t);
+    j.recordScreening(rej, 'graduation', t);
+    const next = (m: string) => db.get<{ next_at: number }>('SELECT next_at FROM outcomes WHERE mint = ?', m)!.next_at - t;
+    expect(next('PASS')).toBe(3 * 60_000);
+    expect(next('REJ')).toBe(15 * 60_000);
+    // A dip between 15-minute checkpoints is now caught for the passed token.
+    j.sample('PASS', 0.0007, 50_000, t + 3 * 60_000);
+    expect(db.get<{ min_mult: number }>("SELECT min_mult FROM outcomes WHERE mint = 'PASS'")!.min_mult).toBeCloseTo(0.7);
+    j.sample('PASS', 0.001, 50_000, t + 70 * 60_000); // after the first hour: back to 15 minutes
+    expect(db.get<{ next_at: number }>("SELECT next_at FROM outcomes WHERE mint = 'PASS'")!.next_at - (t + 70 * 60_000)).toBeLessThanOrEqual(15 * 60_000);
+  });
+
+  it('announces once when the model becomes ready', () => {
+    const db = openDb(':memory:');
+    seed(db, 400);
+    const s = new AdaptiveStrategy(db, { minSamples: 60 });
+    const told: boolean[] = [];
+    s.onReadyChange = (ready) => told.push(ready);
+    s.maybeTrain(Date.now(), true);
+    s.maybeTrain(Date.now() + 1, true);
+    expect(told).toEqual([true]);
+  });
+});

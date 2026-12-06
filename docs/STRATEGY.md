@@ -22,6 +22,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
     - **Label (a "win"):** the first take-profit (+50%) was reached and the stop (-25%) was never touched, or the token was still up 15%+ an hour later without rugging.
     - **Model:** an L2-regularised logistic regression over about 20 features (safety score, liquidity, volume/liquidity, buy pressure, price changes, holder concentration, insider and bundle shares, round-trip cost and others). It retrains every 30 minutes when there are new outcomes; the model is stored in the database.
     - **Buying:** only candidates whose predicted win chance is in the top quarter of what usually passes the filters (and above the base win rate). Conviction, and so size, grows with the margin. The rationale names the features that drove the call.
+    - **Notifications:** you get a push when it becomes ready to decide, and if it later drops below the bar.
     - **Guard rails:** it needs `ADAPTIVE_MIN_SAMPLES` (60) finished outcomes and 8 wins, and its accuracy (AUC) on the newest 25% of tokens, after training on the older 75%, must be at least 0.55. Until then the rules decide, and the decision says so.
   - **Switching in the app:** Settings → Decision maker switches between the two at runtime and shows the model's progress, accuracy and what it has learned matters. The choice is stored in the database and overrides `STRATEGY` from then on. Filters and risk limits are the same either way.
 - **Risk gate** refuses new entries in these cases:
@@ -72,6 +73,8 @@ Exits that don't wait for a tick:
 The ladder plus the break-even stop is the core idea. Once the first take-profit has filled, a position can no longer turn into a loss, and the rest rides with a trailing stop.
 
 ## Measurement: the journal
+
+Tokens that passed every filter are sampled every 3 minutes for their first hour (others every 15), so the dip that would have triggered a stop is captured and the self-learning model's "win" labels stay honest.
 
 Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object storage on Cloudflare).
 

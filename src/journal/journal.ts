@@ -14,6 +14,13 @@ const MIN = 60_000;
 export const CHECKPOINTS_MIN = [15, 60, 240] as const;
 /** Sample at least this often between checkpoints (catches the peak and the rug). */
 const SAMPLE_EVERY_MIN = 15;
+/**
+ * Tokens that passed every filter (what the bot actually trades, and what the self-learning model weights
+ * most) are sampled every 3 minutes in their first hour: 15-minute samples miss the dip that triggers a stop.
+ */
+const PASS_SAMPLE_EVERY_MIN = 3;
+const PASS_DENSE_FOR_MIN = 60;
+const sampleEvery = (verdict: string, ageMin: number) => (verdict === 'pass' && ageMin < PASS_DENSE_FOR_MIN ? PASS_SAMPLE_EVERY_MIN : SAMPLE_EVERY_MIN);
 /** A token that falls this far from its screened price (or loses its pool) counts as rugged. */
 const RUG_DRAWDOWN = 0.9;
 const SCREENINGS_KEEP_DAYS = 30;
@@ -80,7 +87,7 @@ export class Journal {
       ON CONFLICT(mint) DO UPDATE SET first_at = excluded.first_at, verdict = excluded.verdict, stage = excluded.stage, reasons = excluded.reasons,
         price0 = excluded.price0, liq0 = excluded.liq0, p15 = NULL, p60 = NULL, p240 = NULL, max_mult = 1, min_mult = 1,
         last_price = excluded.last_price, last_liq = excluded.last_liq, rugged = 0, next_at = excluded.next_at, done = 0`,
-      s.mint, s.symbol, now, verdict, r.stoppedAt ?? null, hard.join(','), m.priceUsd, m.liquidityUsd, m.priceUsd, m.liquidityUsd, now + SAMPLE_EVERY_MIN * MIN);
+      s.mint, s.symbol, now, verdict, r.stoppedAt ?? null, hard.join(','), m.priceUsd, m.liquidityUsd, m.priceUsd, m.liquidityUsd, now + sampleEvery(verdict, 0) * MIN);
   }
 
   recordDecision(d: DecisionRecord, now = Date.now()) {
@@ -112,7 +119,7 @@ export class Journal {
     const done = ageMin >= CHECKPOINTS_MIN[CHECKPOINTS_MIN.length - 1]! || (rugged && mult < 0.05);
     // Next sample: the sooner of the next checkpoint and the regular interval.
     const nextCp = CHECKPOINTS_MIN.find((cp) => cp > ageMin);
-    const nextAt = Math.min(now + SAMPLE_EVERY_MIN * MIN, nextCp !== undefined ? o.first_at + nextCp * MIN + 30_000 : Infinity);
+    const nextAt = Math.min(now + sampleEvery(o.verdict, ageMin) * MIN, nextCp !== undefined ? o.first_at + nextCp * MIN + 30_000 : Infinity);
     this.sql.run(`UPDATE outcomes SET p15 = ?, p60 = ?, p240 = ?, max_mult = ?, min_mult = ?, last_price = ?, last_liq = ?, rugged = ?, next_at = ?, done = ? WHERE mint = ?`,
       p15, p60, p240, Math.max(o.max_mult, mult), Math.min(o.min_mult, mult), price ?? null, liquidity ?? null,
       rugged ? 1 : 0, Math.round(nextAt), done ? 1 : 0, mint);

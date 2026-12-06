@@ -749,7 +749,7 @@
           ...latest.slice(0, 50).map((r) => el('div', { class: 'item', style: 'align-items: flex-start' }, avatar(r.symbol),
             el('div', { class: 'main' },
               el('div', { class: 't' }, (r.symbol || short(r.mint)) + '  ', el('span', { class: 'badge ' + (r.safe ? 'normal' : 'risk-off'), style: 'font-size: 11px; padding: 2px 7px' }, r.safe ? 'passed' : STAGES[r.stopped_at] || 'rejected')),
-              el('div', { class: 'sub', style: 'white-space: normal' }, r.safe ? 'Passed every safety filter; the decision maker chose whether to buy.' : (r.reason || (r.hard_fails || '').replace(/_/g, ' ')))),
+              el('div', { class: 'sub', style: 'white-space: normal' }, r.safe ? 'Passed every safety filter. The decision maker then chose whether to buy (if entries were open).' : (r.reason || (r.hard_fails || '').replace(/_/g, ' ')))),
             el('div', { class: 'end' }, el('div', { class: 'sub num' }, compactUsd(r.liquidity_usd)), el('div', { class: 'sub num' }, ago(r.at))))));
       } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
     } else if (actView === 'decisions') {

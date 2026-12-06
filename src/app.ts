@@ -104,6 +104,9 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const strategy: Strategy = choice === 'adaptive' ? adaptive : momentum;
 
   const alerter = new Alerter(config.alerts, `trencher ${config.mode}`);
+  adaptive.onReadyChange = (ready, st) => alerter.send('info', ready
+    ? `The self-learning decision maker is ready: accuracy ${st.auc?.toFixed(2)} on recent tokens, trained on ${st.samples} outcomes.${(kv.get<string>('strategy.choice') ?? config.strategy.kind) === 'adaptive' ? ' It is deciding now.' : ' Switch to it in Settings → Decision maker.'}`
+    : `The self-learning decision maker paused: ${st.why}. The rules decide until it recovers.`, 'trencher: decision maker');
   const push = new PushHub(sql);
   alerter.addSink({
     active: () => push.count > 0,

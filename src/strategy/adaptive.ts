@@ -162,6 +162,8 @@ export class AdaptiveStrategy implements Strategy {
   private model?: AdaptiveModel;
   private lastTrainAttempt = 0;
   private lastCount = -1;
+  /** Told when the model becomes ready to decide, or stops being ready (app notification). */
+  onReadyChange?: (ready: boolean, status: AdaptiveStatus) => void;
 
   constructor(private sql: Sql, private o: AdaptiveOpts) {
     this.kv = new KeyValue(sql);
@@ -193,8 +195,11 @@ export class AdaptiveStrategy implements Strategy {
     if (count < Math.min(20, this.o.minSamples)) return this.model;
     try {
       const samples = this.loadSamples();
+      const wasReady = this.status().ready;
       this.model = this.train(samples, now);
       this.kv.set(MODEL_KEY, this.model, now);
+      const st = this.status();
+      if (st.ready !== wasReady) { try { this.onReadyChange?.(st.ready, st); } catch { /* never break training */ } }
       log.info('adaptive model trained', { samples: this.model.samples, positives: this.model.positives, auc: this.model.auc, threshold: +this.model.threshold.toFixed(3) });
     } catch (err) {
       log.warn('adaptive model training failed', { err: String(err) });

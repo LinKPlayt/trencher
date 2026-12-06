@@ -79,6 +79,10 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Screening budget follows the typical cost with 1.5x headroom, so more tokens are checked per run without passing Cloudflare's hard limit
 - [x] Stronger fresh-pump penalty in the rules (a pool minutes old already up 60%+)
 
+## Phase 12: Honest learning data ✅
+- [x] Passed tokens sampled every 3 minutes in their first hour (15-minute samples missed the dips that trigger stops, so the learner saw stopped-out trades as fine)
+- [x] Push notification when the self-learning model becomes ready, or stops being ready
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
