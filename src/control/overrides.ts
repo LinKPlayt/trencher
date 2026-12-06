@@ -22,7 +22,7 @@ export const SETTINGS: SettingSpec[] = [
     get: (c) => c.risk.maxOpenPositions, set: (c, v) => { c.risk.maxOpenPositions = v; } },
   { key: 'maxExposureSol', label: 'Max exposure', help: 'Total SOL across all open positions.', unit: 'SOL', min: 0.01, max: 10, step: 0.01,
     get: (c) => c.risk.maxExposureSol, set: (c, v) => { c.risk.maxExposureSol = v; } },
-  { key: 'maxDailyLossSol', label: 'Daily loss limit', help: 'Realised loss in a UTC day that stops new entries.', unit: 'SOL', min: 0.01, max: 10, step: 0.01,
+  { key: 'maxDailyLossSol', label: 'Daily loss limit', help: 'Loss in a UTC day (closed trades plus open positions now below cost) that stops new entries.', unit: 'SOL', min: 0.01, max: 10, step: 0.01,
     get: (c) => c.risk.maxDailyLossSol, set: (c, v) => { c.risk.maxDailyLossSol = v; } },
   { key: 'maxEntriesPerDay', label: 'Max entries per day', help: 'Caps overtrading on busy days.', unit: '', min: 1, max: 50, step: 1, integer: true,
     get: (c) => c.risk.maxEntriesPerDay, set: (c, v) => { c.risk.maxEntriesPerDay = v; } },

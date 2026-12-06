@@ -244,6 +244,11 @@ export class Portfolio {
       this.mode, startOfUtcDay(now))?.s ?? 0;
   }
 
+  /** Paper losses on open positions (≤ 0): value marked below the cost still at risk. Gains don't count. */
+  openLossSol(): number {
+    return this.open_.reduce((s, p) => s + Math.min(0, p.lastValueSol - remainingCost(p)), 0);
+  }
+
   entriesToday(now = Date.now()): number {
     return this.sql.get<{ n: number }>('SELECT COUNT(*) AS n FROM positions WHERE mode = ? AND opened_at >= ?', this.mode, startOfUtcDay(now))?.n ?? 0;
   }

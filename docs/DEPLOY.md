@@ -187,6 +187,8 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 
 Only do this after the go-live checklist on the dashboard has been green for a while in paper mode.
 
+**Plan requirement:** live trading on Cloudflare needs the Workers Paid plan (set `CLOUDFLARE_PLAN = "paid"`). Confirming one swap takes more outbound requests than the Free plan's 50 per run, and a swap cut off half way could land on-chain without the bot recording it, so live mode refuses to start on Free. The Node runner (`npm start` on your own machine or server) is the free alternative for live trading.
+
 1. **Dedicated wallet.** Run `npm run wallet:new` locally. It writes `keys/bot.keypair.json` (gitignored) and prints the address. Never use a wallet that holds anything else.
 2. **Fund it small:** only what you can lose entirely. The bot keeps 0.02 SOL in reserve for fees and token-account rent.
 3. **Secrets:**

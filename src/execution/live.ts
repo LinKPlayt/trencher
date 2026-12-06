@@ -175,6 +175,7 @@ export class LiveExecutor implements Executor {
     log.info('tx sent', { signature, in: q.inputMint, out: q.outputMint, amount: q.inAmount });
     const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
     let lastSend = Date.now();
+    let polls = 0;
     while (Date.now() < deadline) {
       await sleep(1_000);
       const st = await this.rpc.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>(
@@ -186,6 +187,8 @@ export class LiveExecutor implements Executor {
         if (meta.err) throw new Error(`swap ${signature} failed on-chain: ${JSON.stringify(meta.err)}`);
         return { meta, signature };
       }
+      // Expiry only needs checking now and then (a blockhash lives ~60-90 s): saves requests.
+      if (++polls % 5 !== 0) { if (Date.now() - lastSend >= REBROADCAST_MS) { lastSend = Date.now(); await send().catch(() => undefined); } continue; }
       const height = await this.rpc.call<number>('getBlockHeight', [{ commitment: 'confirmed' }]);
       if (height > swap.lastValidBlockHeight) throw new Error(`swap ${signature} expired (blockhash too old) - not executed`);
       if (Date.now() - lastSend >= REBROADCAST_MS) { lastSend = Date.now(); await send().catch(() => undefined); }

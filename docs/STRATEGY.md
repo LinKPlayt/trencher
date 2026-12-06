@@ -28,7 +28,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 - **Risk gate** refuses new entries in these cases:
   - the kill switch is engaged, or entries are paused
   - `MAX_OPEN_POSITIONS` is reached
-  - `MAX_DAILY_LOSS_SOL` is hit
+  - `MAX_DAILY_LOSS_SOL` is hit: today's closed-trade losses plus open positions currently marked below their cost (open gains don't offset anything)
   - `MAX_ENTRIES_PER_DAY` is reached
   - a losing-streak cooldown is running (`LOSS_STREAK_LIMIT` losses in a row → `LOSS_STREAK_COOLDOWN_MINUTES`)
   - `MAX_EXPOSURE_SOL` or the balance leaves no room for a minimum-size entry

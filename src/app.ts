@@ -77,6 +77,12 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   let executor: Executor;
   let live: LiveExecutor | undefined;
   if (config.mode === 'live') {
+    if (opts.leanStorage) {
+      // One swap polls for confirmation for up to ~75 s (60+ requests); the Workers Free plan allows 50 per run.
+      // A swap cut off half way can land on-chain without the bot booking it. Refuse rather than risk that.
+      throw new Error('Live trading needs the Workers Paid plan (set CLOUDFLARE_PLAN=paid) or the Node runner: confirming one swap '
+        + 'takes more outbound requests than the Free plan allows per run. Paper mode works on Free.');
+    }
     if (!config.live.acknowledged) {
       throw new Error('TRADING_MODE=live requires LIVE_TRADING_ACK=I_UNDERSTAND_THIS_TRADES_REAL_MONEY');
     }

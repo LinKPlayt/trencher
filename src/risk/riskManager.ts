@@ -36,8 +36,14 @@ export class RiskManager {
     if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
     if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
     if (pf.positions.length >= this.cfg.maxOpenPositions) return { ok: false, reason: 'max open positions reached' };
-    const pnl = pf.realisedPnlToday(now);
-    if (pnl <= -this.cfg.maxDailyLossSol) return { ok: false, reason: `daily loss limit hit (${pnl.toFixed(3)} SOL)` };
+    // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
+    // deep under water, and only notices once those positions are finally sold.
+    const realised = pf.realisedPnlToday(now);
+    const openLoss = pf.openLossSol();
+    const pnl = realised + openLoss;
+    if (pnl <= -this.cfg.maxDailyLossSol) {
+      return { ok: false, reason: `daily loss limit hit (${pnl.toFixed(3)} SOL${openLoss < 0 ? `, ${openLoss.toFixed(3)} of it in open positions` : ''})` };
+    }
     if (pf.entriesToday(now) >= this.cfg.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${this.cfg.maxEntriesPerDay})` };
     const streak = pf.lossStreak();
     if (this.cfg.lossStreakLimit > 0 && streak.count >= this.cfg.lossStreakLimit && streak.lastClosedAt !== undefined) {

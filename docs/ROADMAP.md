@@ -83,6 +83,11 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Passed tokens sampled every 3 minutes in their first hour (15-minute samples missed the dips that trigger stops, so the learner saw stopped-out trades as fine)
 - [x] Push notification when the self-learning model becomes ready, or stops being ready
 
+## Phase 13: Loss limit and live-plan safety ✅
+- [x] Daily loss limit counts losses still sitting in open positions, not only closed trades
+- [x] Live mode refuses to start on the Workers Free plan (a swap's confirmation needs more requests than one run allows); Node or Workers Paid instead
+- [x] Swap confirmation checks blockhash expiry every 5th poll, cutting requests per swap
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

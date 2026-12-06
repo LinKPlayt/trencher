@@ -100,6 +100,14 @@ describe('Round 3 fixes', () => {
     [a, restarted, old].forEach((x) => x.engine.stop());
   });
 
+  it('refuses live trading on the Workers Free plan (a swap needs more requests than one run allows)', async () => {
+    const { createApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { openDb } = await import('../src/store/db.js');
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'dexscreener', TRADING_MODE: 'live', LIVE_TRADING_ACK: 'I_UNDERSTAND_THIS_TRADES_REAL_MONEY' });
+    await expect(createApp(cfg, openDb(':memory:'), { leanStorage: true })).rejects.toThrow(/Workers Paid plan/);
+  });
+
   it('journals the rejection reason in words, and counts unique tokens screened', async () => {
     const { Journal } = await import('../src/journal/journal.js');
     const { buildReport } = await import('../src/journal/report.js');

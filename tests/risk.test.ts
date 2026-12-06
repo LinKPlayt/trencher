@@ -84,6 +84,19 @@ describe('RiskManager: entry gate and sizing', () => {
     expect(rm.canOpen(pf, NOW).reason).toMatch(/daily loss/);
   });
 
+  it('counts losses still sitting in open positions toward the daily limit', () => {
+    const { pf, rm } = setup(1, { lossStreakLimit: 0, maxOpenPositions: 5, maxExposureSol: 1 });
+    buy(pf, 'A'); pf.close('A', 0.05, 'sl', { at: NOW }); // -0.05 realised
+    buy(pf, 'B'); pf.mark('B', 0.02, NOW);                // -0.08 open
+    expect(rm.canOpen(pf, NOW).ok).toBe(true);           // -0.13 > -0.15
+    buy(pf, 'C'); pf.mark('C', 0.07, NOW);                // -0.03 more open: -0.16
+    const g = rm.canOpen(pf, NOW);
+    expect(g.ok).toBe(false);
+    expect(g.reason).toMatch(/daily loss limit.*in open positions/);
+    pf.mark('C', 0.3, NOW);                               // open gains never offset losses
+    expect(pf.openLossSol()).toBeCloseTo(-0.08);
+  });
+
   it('cools down after a losing streak, then resumes', () => {
     const { pf, rm } = setup(5, { maxDailyLossSol: 10 });
     for (const m of ['A', 'B', 'C']) { buy(pf, m, NOW - 10 * MIN); pf.close(m, 0.09, 'sl', { at: NOW - 5 * MIN }); }
