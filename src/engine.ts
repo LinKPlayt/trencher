@@ -105,6 +105,8 @@ export class Engine {
   private lastTickMs?: number;
   /** Mints with a sell in progress - prevents a tick and a rug alert selling the same position twice. */
   private selling = new Set<string>();
+  /** Mints whose emergency sell failure was already pushed (one alert per position, not one per retry). */
+  private sellFailAlerted = new Set<string>();
   private fetchPairs: (mints: string[]) => Promise<Map<string, DsPair[]>>;
   private lastGateReason = '';
   private lastRegime: Regime['state'] = 'normal';
@@ -398,7 +400,13 @@ export class Engine {
       const market = bestMarket(p.mint, pairs.get(p.mint) ?? []).market;
       if (market) pf.updateState(p.mint, { lastLiquidityUsd: market.liquidityUsd, lastPriceUsd: market.priceUsd }, { lazy: true });
       try {
-        if (this.d.hub.creators.isRugged(p.mint)) { await this.exit(p.mint, 1, 'rug detected (RugCheck feed)'); continue; }
+        if (this.d.hub.creators.isRugged(p.mint)) {
+          await this.exit(p.mint, 1, 'rug detected (RugCheck feed)');
+          // Still held: the emergency sell failed (typically no route left). Count it like a failed valuation,
+          // so a dead rugged position is eventually written off instead of being retried forever.
+          if (pf.holds(p.mint) && !this.selling.has(p.mint)) this.noteFailure(p, market, 'rug exit sell failed', true);
+          continue;
+        }
         const value = await this.d.executor.valueOf(p.mint, BigInt(p.tokensHeld));
         // A rug alert (or a manual sell) may have sold it while we were waiting for the quote.
         if (!pf.holds(p.mint) || this.selling.has(p.mint)) continue;
@@ -410,16 +418,26 @@ export class Engine {
         if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
         if (!pf.holds(p.mint) || this.selling.has(p.mint)) continue;
-        // A failing sell quote on a held token is itself a red flag - surface it loudly.
-        const failuresNow = (p.state.valuationFailures ?? 0) + 1;
-        pf.updateState(p.mint, { valuationFailures: failuresNow });
-        log.warn(`could not value ${p.symbol} (${failuresNow}x)`, { mint: p.mint, err: String(err) });
-        if (failuresNow >= WRITE_OFF_AFTER_FAILURES && (!market || market.liquidityUsd < 100)) {
-          const t = pf.writeOff(p.mint, 'no sell route and no pool');
-          log.error(`WRITE-OFF ${p.symbol}: no sell route for ${failuresNow} ticks and no pool`, { pnlSol: +t.pnlSol.toFixed(4) });
-          this.alert('critical', `WRITE-OFF ${p.symbol}: no sell route and no pool (${t.pnlSol.toFixed(4)} SOL)`);
-        }
+        this.noteFailure(p, market, String(err), false);
       }
+    }
+  }
+
+  /**
+   * A held token that can't be valued or sold. After WRITE_OFF_AFTER_FAILURES in a row it is written off when
+   * there is no pool left, or when it is a confirmed rug (DexScreener can keep showing a drained pool for a while).
+   */
+  private noteFailure(p: Position, market: { liquidityUsd: number } | undefined, err: string, rugged: boolean) {
+    const pf = this.d.portfolio;
+    const failuresNow = (pf.get(p.mint)?.state.valuationFailures ?? 0) + 1;
+    pf.updateState(p.mint, { valuationFailures: failuresNow });
+    log.warn(`could not ${rugged ? 'sell' : 'value'} ${p.symbol} (${failuresNow}x)`, { mint: p.mint, err: err.slice(0, 200) });
+    if (failuresNow >= WRITE_OFF_AFTER_FAILURES && (rugged || !market || market.liquidityUsd < 100)) {
+      const why = rugged ? 'rugged, no sell route' : 'no sell route and no pool';
+      const t = pf.writeOff(p.mint, why);
+      this.sellFailAlerted.delete(p.mint);
+      log.error(`WRITE-OFF ${p.symbol}: ${why} for ${failuresNow} checks`, { pnlSol: +t.pnlSol.toFixed(4) });
+      this.alert('critical', `WRITE-OFF ${p.symbol}: ${why} (${t.pnlSol.toFixed(4)} SOL)`);
     }
   }
 
@@ -436,6 +454,7 @@ export class Engine {
       if (amount < held && p.lastValueSol * (1 - fraction) < DUST_SOL) amount = held;
       const fill = await this.d.executor.sell(mint, amount);
       const closed = pf.sell(mint, amount, fill.solReceived, reason, { route: fill.route, signature: fill.signature });
+      this.sellFailAlerted.delete(mint);
       if (closed) {
         // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
         if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
@@ -450,7 +469,11 @@ export class Engine {
       return closed;
     } catch (err) {
       log.warn(`sell failed ${p.symbol} (${reason})`, { mint, err: String(err) });
-      if (fraction === 1 && /rug|kill|liquidity/.test(reason)) this.alert('critical', `Emergency sell FAILED for ${p.symbol} (${reason}): ${String(err).slice(0, 200)}`);
+      // Critical alerts skip the hourly cap, and this sell is retried every few seconds: alert once per position.
+      if (fraction === 1 && /rug|kill|liquidity/.test(reason) && !this.sellFailAlerted.has(mint)) {
+        this.sellFailAlerted.add(mint);
+        this.alert('critical', `Emergency sell FAILED for ${p.symbol} (${reason}): ${String(err).slice(0, 200)}. Retrying.`);
+      }
       return null;
     } finally {
       this.selling.delete(mint);

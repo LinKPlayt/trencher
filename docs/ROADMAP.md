@@ -88,6 +88,10 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Live mode refuses to start on the Workers Free plan (a swap's confirmation needs more requests than one run allows); Node or Workers Paid instead
 - [x] Swap confirmation checks blockhash expiry every 5th poll, cutting requests per swap
 
+## Phase 14: Dead rugged positions ✅
+- [x] A rugged position whose emergency sell keeps failing is written off after 20 attempts instead of being retried every few seconds forever (it held a slot and spent requests on every check)
+- [x] "Emergency sell failed" is pushed once per position: critical alerts skip the hourly cap, so a retry loop used to send one every check
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

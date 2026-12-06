@@ -231,3 +231,33 @@ describe('screening while entries are closed', () => {
     expect(await run((c) => c.kill('test'))).toEqual([]);
   });
 });
+
+describe('rugged position whose sell keeps failing', () => {
+  it('alerts once, then writes the position off instead of retrying forever', async () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal', POSITION_CHECK_SECONDS: '7' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const hub = new DiscoveryHub([], watchlist);
+    // DexScreener still shows the drained pool with some liquidity: the old rule (no pool) never wrote it off.
+    const fetchPairs = async (mints: string[]) => new Map<string, DsPair[]>(mints.map((m) => [m, [{
+      chainId: 'solana', dexId: 'raydium', pairAddress: 'P', baseToken: { address: m, symbol: 'RUG', name: 'RUG' },
+      quoteToken: { address: 'So11111111111111111111111111111111111111112', symbol: 'SOL' }, priceUsd: '0.0000001',
+      liquidity: { usd: 900 }, pairCreatedAt: Date.now() - 3_600_000,
+    } as unknown as DsPair]]));
+    let sells = 0;
+    const ex = { kind: 'paper' as const, buy: async () => ({ tokenAmountRaw: 1n, solSpent: 0.1, route: 'x' }),
+      sell: async () => { sells++; throw new Error('no route'); }, valueOf: async () => 0.0001 };
+    const alerts: string[] = [];
+    const engine = new Engine({ cfg, jup: {} as never, executor: ex, portfolio: pf, risk: new RiskManager(cfg.risk, controls),
+      strategy: new MomentumStrategy(), hub, controls, fetchPairs, alert: (l, t) => alerts.push(`${l}: ${t}`) });
+    pf.open({ mint: 'RUGGED', symbol: 'RUG', tokensRaw: 1_000_000n, costSol: 0.1 });
+    hub.creators.recordRug({ mint: 'RUGGED', at: Date.now() } as never);
+    for (let i = 0; i < 25 && pf.holds('RUGGED'); i++) await engine.tick();
+    expect(pf.holds('RUGGED')).toBe(false);
+    expect(sells).toBe(20);
+    expect(alerts.filter((a) => a.includes('Emergency sell FAILED'))).toHaveLength(1);
+    expect(alerts.some((a) => /WRITE-OFF RUG: rugged, no sell route/.test(a))).toBe(true);
+  });
+});

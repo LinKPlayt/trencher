@@ -67,7 +67,7 @@ Every tick, each open position is valued with a live sell quote for its full siz
 Exits that don't wait for a tick:
 
 - **Rug feed alert:** a held token appears in RugCheck's live rug feed. The bot sells immediately.
-- **Write-off:** no sell route for 20 ticks *and* no pool left. The position is booked as a total loss, so it stops blocking capacity.
+- **Write-off:** no sell route for 20 checks in a row *and* either no pool left, or the token is a confirmed rug whose emergency sell keeps failing (DexScreener can show a drained pool for a while). The position is booked as a total loss, so it stops blocking capacity.
 - **Dust:** a partial sell that would leave less than 0.003 SOL sells everything instead.
 
 The ladder plus the break-even stop is the core idea. Once the first take-profit has filled, a position can no longer turn into a loss, and the rest rides with a trailing stop.
