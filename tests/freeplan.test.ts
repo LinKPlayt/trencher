@@ -305,3 +305,61 @@ describe('position that cannot be priced but still has a pool', () => {
     expect(pf.closedTrades(1)[0]!.reason).toMatch(/no price for 10 checks/);
   });
 });
+
+describe('data feed outages', () => {
+  it('alerts once when discovery goes quiet or the rug feed drops, and once when each recovers', () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const src = { connected: true, lastEventAt: Date.now() };
+    const source = { id: 'pumpportal' as const, start: () => {}, stop: () => {}, stats: () => ({ connected: src.connected, events: 1, reconnects: 0, lastEventAt: src.lastEventAt }) };
+    const hub = new DiscoveryHub([source], watchlist);
+    let rugUp = true;
+    (hub as unknown as { stats: () => unknown }).stats = () => ({ sources: { pumpportal: source.stats() }, rugFeed: { connected: rugUp, events: 0, reconnects: 0 } });
+    const alerts: string[] = [];
+    const engine = new Engine({ cfg, jup: {} as never, executor: {} as Executor, portfolio: pf, risk: new RiskManager(cfg.risk, controls),
+      strategy: new MomentumStrategy(), hub, controls, fetchPairs: async () => new Map(), alert: (_l, t) => alerts.push(t) });
+    const t0 = Date.now();
+    engine.watchFeeds(t0);
+    expect(alerts).toEqual([]);
+    // Rug feed drops: nothing for 9 minutes, then one alert, never repeated.
+    rugUp = false;
+    engine.watchFeeds(t0 + 60_000);
+    engine.watchFeeds(t0 + 9 * 60_000);
+    expect(alerts).toEqual([]);
+    engine.watchFeeds(t0 + 11 * 60_000);
+    engine.watchFeeds(t0 + 12 * 60_000);
+    expect(alerts.filter((a) => /rug feed down/i.test(a))).toHaveLength(1);
+    rugUp = true;
+    engine.watchFeeds(t0 + 13 * 60_000);
+    expect(alerts.at(-1)).toMatch(/Rug feed reconnected/);
+    // Discovery goes quiet: no events for 20+ minutes.
+    src.lastEventAt = t0;
+    engine.watchFeeds(t0 + 25 * 60_000);
+    expect(alerts.at(-1)).toMatch(/No new tokens/);
+    src.lastEventAt = t0 + 26 * 60_000;
+    engine.watchFeeds(t0 + 26 * 60_000);
+    expect(alerts.at(-1)).toMatch(/discovery is working again/);
+    expect(alerts).toHaveLength(4);
+  });
+});
+
+describe('data feed outages at startup', () => {
+  it('does not cry wolf while sources are still connecting', () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal' });
+    const db = openDb(':memory:');
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const source = { id: 'pumpportal' as const, start: () => {}, stop: () => {}, stats: () => ({ connected: false, events: 0, reconnects: 0 }) };
+    const alerts: string[] = [];
+    const engine = new Engine({ cfg, jup: {} as never, executor: {} as Executor, portfolio: new Portfolio(db, 'paper', 5), risk: new RiskManager(cfg.risk, controls),
+      strategy: new MomentumStrategy(), hub: new DiscoveryHub([source], watchlist), controls, fetchPairs: async () => new Map(), alert: (_l, t) => alerts.push(t) });
+    engine.watchFeeds(Date.now() + 60_000);
+    engine.watchFeeds(Date.now() + 10 * 60_000);
+    expect(alerts).toEqual([]);
+    engine.watchFeeds(Date.now() + 21 * 60_000); // still nothing after 20 minutes: now it is real
+    expect(alerts).toHaveLength(1);
+  });
+});

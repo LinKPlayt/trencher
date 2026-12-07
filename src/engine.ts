@@ -74,6 +74,10 @@ const NO_PRICE_SELL_AFTER = 30;
 const STUCK_TICK_MS = 5 * 60_000;
 /** Requests kept back each run for buying (pre-buy check + quote) after screening. */
 const ENTRY_RESERVE = 6;
+/** No events from any discovery source for this long: the bot is finding nothing to trade. */
+const DISCOVERY_QUIET_MS = 20 * 60_000;
+/** Rug feed disconnected for this long: held positions lose their instant rug exits. */
+const RUG_FEED_DOWN_MS = 10 * 60_000;
 
 export interface EngineStatus {
   mode: string;
@@ -118,6 +122,10 @@ export class Engine {
   private positionChecks = 0;
   /** Learned outbound requests per full screening (self-calibrating; starts cautious). */
   private screenCost = 15;
+  private readonly createdAt = Date.now();
+  /** Data-feed outages: when each went down, and which were already announced. */
+  private feedDownSince = new Map<string, number>();
+  private feedAlerted = new Set<string>();
 
   constructor(private d: EngineDeps) {
     this.fetchPairs = d.fetchPairs ?? getPairsBatch;
@@ -188,6 +196,7 @@ export class Engine {
     await this.manageOpenPositions();
     this.recordEquity();
     try { this.d.recap?.maybeSend(); } catch (err) { log.debug('recap failed', { err: String(err) }); }
+    this.watchFeeds(now);
     if (this.ticks % OUTCOMES_EVERY_TICKS === 1 && this.budgetOk(3 + ENTRY_RESERVE)) {
       await this.d.outcomes?.run();
       if (this.ticks % (OUTCOMES_EVERY_TICKS * 50) === 1) {
@@ -329,6 +338,39 @@ export class Engine {
       this.alert('warn', 'New entries resumed');
     }
     this.lastGateReason = key;
+  }
+
+  /** Alerts once when discovery goes quiet or the rug feed drops, and once when each recovers. */
+  watchFeeds(now = Date.now()) {
+    const s = this.d.hub.stats();
+    const sources = Object.values(s.sources);
+    if (sources.length) {
+      // Events arriving is what matters (a source may be mid-reconnect); startup counts as an event, a grace period.
+      const fresh = sources.some((x) => Math.max(x.lastEventAt ?? 0, this.createdAt) > now - DISCOVERY_QUIET_MS);
+      // `fresh` already means "an event in the last 20 minutes": alert as soon as it is false.
+      this.feedState('discovery', fresh, now, 0,
+        'No new tokens from any discovery source for 20+ min: the bot is not finding anything to trade. It keeps reconnecting on its own.',
+        'New-token discovery is working again.');
+    }
+    if (s.rugFeed) {
+      this.feedState('rug', s.rugFeed.connected, now, RUG_FEED_DOWN_MS,
+        `RugCheck rug feed down for 10+ min${this.d.portfolio.positions.length ? ': open positions rely on price checks and stops until it is back' : ''}. It keeps reconnecting on its own.`,
+        'Rug feed reconnected.');
+    }
+  }
+
+  private feedState(key: string, ok: boolean, now: number, after: number, downMsg: string, upMsg: string) {
+    if (ok) {
+      this.feedDownSince.delete(key);
+      if (this.feedAlerted.delete(key)) { log.info(upMsg); this.alert('warn', upMsg); }
+      return;
+    }
+    if (!this.feedDownSince.has(key)) this.feedDownSince.set(key, now);
+    if (!this.feedAlerted.has(key) && now - this.feedDownSince.get(key)! >= after) {
+      this.feedAlerted.add(key);
+      log.warn(downMsg);
+      this.alert('warn', downMsg);
+    }
   }
 
   private watchRegime(r: Regime) {

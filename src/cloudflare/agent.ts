@@ -306,6 +306,8 @@ export class TraderAgent {
         case 'sell': {
           if (!body.mint || !app.portfolio.holds(body.mint)) return json({ error: 'not holding that mint' }, 400);
           const t = await app.engine.exit(body.mint, 1, 'manual sell (dashboard)');
+          // exit() returns null when the sell failed (no route, swap failed) or one was already in progress.
+          if (!t && app.portfolio.holds(body.mint)) return json({ error: 'Sell did not go through (no route or swap failed). The position is still open; try again.' }, 502);
           return json({ ok: true, trade: t });
         }
         default: return json({ error: 'action must be pause|resume|kill|reset|sell' }, 400);

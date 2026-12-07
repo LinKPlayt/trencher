@@ -104,6 +104,11 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Readable times in banners ("until 9:24 PM (in 3 min)"); a calm note instead of a warning when the bot is simply fully invested
 - [x] Insider-network share capped at 100% (RugCheck's networks overlap and were double-counted, e.g. "141%")
 
+## Phase 17: Honest outcomes, feed outage alerts ✅
+- [x] A token missing from one DexScreener response no longer counts as rugged: 3 misses in a row are needed, and an empty batch is an outage (one miss used to mark it rugged for good, skewing the learner's labels, the filter-quality report and the market rug rate)
+- [x] Alerts when discovery goes quiet for 20+ min or the rug feed is down for 10+ min, and when they recover
+- [x] A manual sell that fails says so instead of reporting success
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

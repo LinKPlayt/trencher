@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -212,5 +212,9 @@ export const MIGRATIONS: Record<number, string> = {
     -- The market-regime check reads the last 6 hours of outcomes every minute: without this index that was a
     -- full table scan, so rows read grew with the table (Workers Free allows 5M a day).
     CREATE INDEX IF NOT EXISTS outcomes_first ON outcomes(first_at);
+  `,
+  8: `
+    -- Samples in a row where DexScreener returned no pair for the token. One miss is usually the API, not a rug.
+    ALTER TABLE outcomes ADD COLUMN misses INTEGER NOT NULL DEFAULT 0;
   `,
 };

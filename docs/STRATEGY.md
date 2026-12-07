@@ -87,7 +87,7 @@ Everything lives in the SQLite database (`DB_PATH` on Node, Durable Object stora
 | `outcomes` | **Shadow tracking:** every screened token, traded or not, is followed for 4 hours |
 
 Shadow tracking samples each token's price and liquidity at +15 minutes, +1 hour and +4 hours. It records the best and worst multiple seen, and marks the token **rugged** if any of these happen:
-- the pool disappears
+- the pool disappears (DexScreener returns no pair for it 3 samples in a row; a single miss is usually the API, and an empty batch is treated as an outage)
 - liquidity falls 90%
 - price falls 90%
 - the rug feed flags it

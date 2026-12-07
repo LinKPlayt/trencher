@@ -24,6 +24,12 @@ const sampleEvery = (verdict: string, ageMin: number) => (verdict === 'pass' && 
 /** A token that falls this far from its screened price (or loses its pool) counts as rugged. */
 const RUG_DRAWDOWN = 0.9;
 const SCREENINGS_KEEP_DAYS = 30;
+/**
+ * DexScreener sometimes leaves a token out of a batch response. Only this many misses in a row count as the pool
+ * being gone; a single miss used to mark the token rugged for good (bad labels for the learner and the reports).
+ */
+const MISSES_FOR_GONE = 3;
+const MISS_RETRY_MIN = 3;
 
 export interface DecisionRecord {
   mint: string;
@@ -38,7 +44,7 @@ export interface DecisionRecord {
 
 interface OutcomeRow {
   mint: string; first_at: number; price0: number; liq0: number | null; p15: number | null; p60: number | null; p240: number | null;
-  max_mult: number; min_mult: number; rugged: number; verdict: string;
+  max_mult: number; min_mult: number; rugged: number; verdict: string; misses?: number;
 }
 
 /** Compact, model-friendly features of a screened token (stored with each screening). */
@@ -110,6 +116,10 @@ export class Journal {
   sample(mint: string, price: number | undefined, liquidity: number | undefined, now = Date.now()) {
     const o = this.sql.get<OutcomeRow>('SELECT * FROM outcomes WHERE mint = ?', mint);
     if (!o) return;
+    if (price === undefined && o.rugged !== 1 && (o.misses ?? 0) + 1 < MISSES_FOR_GONE) {
+      this.sql.run('UPDATE outcomes SET misses = misses + 1, next_at = ? WHERE mint = ?', Math.round(now + MISS_RETRY_MIN * MIN), mint);
+      return;
+    }
     const ageMin = (now - o.first_at) / MIN;
     const mult = price !== undefined && o.price0 > 0 ? price / o.price0 : 0;
     const poolGone = price === undefined || (o.liq0 && liquidity !== undefined && liquidity < o.liq0 * (1 - RUG_DRAWDOWN));
@@ -120,7 +130,7 @@ export class Journal {
     // Next sample: the sooner of the next checkpoint and the regular interval.
     const nextCp = CHECKPOINTS_MIN.find((cp) => cp > ageMin);
     const nextAt = Math.min(now + sampleEvery(o.verdict, ageMin) * MIN, nextCp !== undefined ? o.first_at + nextCp * MIN + 30_000 : Infinity);
-    this.sql.run(`UPDATE outcomes SET p15 = ?, p60 = ?, p240 = ?, max_mult = ?, min_mult = ?, last_price = ?, last_liq = ?, rugged = ?, next_at = ?, done = ? WHERE mint = ?`,
+    this.sql.run(`UPDATE outcomes SET p15 = ?, p60 = ?, p240 = ?, max_mult = ?, min_mult = ?, last_price = ?, last_liq = ?, rugged = ?, next_at = ?, done = ?, misses = 0 WHERE mint = ?`,
       p15, p60, p240, Math.max(o.max_mult, mult), Math.min(o.min_mult, mult), price ?? null, liquidity ?? null,
       rugged ? 1 : 0, Math.round(nextAt), done ? 1 : 0, mint);
   }
@@ -143,6 +153,8 @@ export class OutcomeTracker {
     if (due.length === 0) return 0;
     try {
       const pairs = await this.fetchPairs(due);
+      // Nothing back for a whole batch is an API problem (rate limit, outage), not every token rugging at once.
+      if (due.length >= 3 && ![...pairs.values()].some((ps) => ps.length > 0)) { log.debug('outcome sampling: empty response, retrying later'); return 0; }
       for (const mint of due) {
         const { market } = bestMarket(mint, pairs.get(mint) ?? []);
         this.journal.sample(mint, market && market.priceUsd > 0 ? market.priceUsd : undefined, market?.liquidityUsd, now);

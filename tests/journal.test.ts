@@ -97,3 +97,28 @@ describe('Journal + shadow outcomes', () => {
     expect(r.trades.byExitReason[0]).toMatchObject({ reason: 'stop loss', n: 2 });
   });
 });
+
+describe('outcome sampling when DexScreener misses a token', () => {
+  it('needs 3 misses in a row before counting the pool as gone, and ignores an empty batch', async () => {
+    const db = openDb(':memory:');
+    const j = new Journal(db);
+    for (const m of ['A', 'B', 'C']) j.recordScreening(screened(m, true), 'graduation', NOW);
+    const o = (m: string) => db.get<{ rugged: number; done: number; misses: number; min_mult: number }>('SELECT * FROM outcomes WHERE mint = ?', m)!;
+    let present = new Set(['B', 'C']); // A is left out of the response
+    const tracker = new OutcomeTracker(j, async (mints) => new Map(mints.map((m) => [m, present.has(m) ? [pair(m, 1.1, 50_000)] : []])));
+    await tracker.run(NOW + 3 * MIN + 1);
+    expect(o('A')).toMatchObject({ rugged: 0, done: 0, misses: 1 });
+    expect(o('A').min_mult).toBe(1); // no fake 0x low
+    present = new Set(); // whole batch empty: an API problem, nothing changes
+    await tracker.run(NOW + 6 * MIN + 2);
+    expect(o('B')).toMatchObject({ rugged: 0, misses: 0 });
+    expect(o('A').misses).toBe(1);
+    present = new Set(['A', 'B', 'C']); // A is back: misses reset
+    await tracker.run(NOW + 9 * MIN + 3);
+    expect(o('A')).toMatchObject({ rugged: 0, misses: 0 });
+    // Gone for real: three misses in a row.
+    present = new Set(['B', 'C']);
+    for (let i = 0; i < 3; i++) await tracker.run(NOW + (13 + i * 4) * MIN);
+    expect(o('A')).toMatchObject({ rugged: 1, done: 1 });
+  });
+});

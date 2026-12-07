@@ -115,6 +115,7 @@ Notifications need iOS 16.4 or later and only work from the Home Screen app, not
 What you get notified about:
 - every buy and sell (set `ALERT_LEVEL=important` to get only warnings and critical events)
 - rug exits, write-offs and failed emergency sells (one alert per position, not one per retry)
+- **data feed outages:** no new tokens from any discovery source for 20+ minutes, or the RugCheck rug feed down for 10+ minutes (open positions then rely on price checks and stops), and again when each recovers
 - new entries stopping or resuming (kill switch, pause, daily loss limit, losing streak, market risk-off)
 - **engine problems:** the cron watchdog alerts if the engine hasn't completed a tick for 5+ minutes, and again when it recovers; a tick that hangs for 5 minutes is replaced and reported
 - an optional **daily recap** (equity and its 24h change, trades, open positions, market state). Choose the time, or turn it off, under Settings → Notifications. It goes to Discord, Slack or Telegram too, if set up.
