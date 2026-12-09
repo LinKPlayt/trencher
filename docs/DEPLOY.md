@@ -128,7 +128,7 @@ The Home Screen icon shows a badge with the number of unread alerts; it clears w
 - **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
 - **Activity:** a **Check any token** box at the top (paste an address or a DexScreener, pump.fun or Solscan link): it runs every safety filter on demand and shows each one passed or failed, the market numbers and the sell test. Nothing is bought. Below it: closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
 - **Insights:** the go-live checklist, performance (with **Export CSV** of every closed trade), exits by reason, shadow outcomes, filter quality, discovery source health, and **Cloudflare usage** against the Free plan's limits.
-- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, and risk settings.
+- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, and trading settings.
 
 **Tap any token** (a position, a trade, a scanned token or a decision) for its details: links to DexScreener, RugCheck, Solscan and Birdeye; for trades, what was spent and got back, the hold time, the peak, the price path, why it bought and every sell; the bot's last safety verdict with a **Run full check** button; what the token did after the bot screened it (15 min, 1 h, 4 h, peak, low); and every buy/skip decision with its reasons. Tapping a trade notification opens that token's details.
 
@@ -148,7 +148,7 @@ npx wrangler tail
 
 ## Changing settings
 
-**From the app:** Settings → Risk settings lets you change position size, max open positions, max exposure, daily loss limit, entries per day, stop loss, the take-profit ladder (two levels), trailing stop, max hold, the stale exit, the liquidity-drop exit and the minimum token age. Insights → Strategy lab can fill in the exit settings for you from its backtest (Apply). Each value has safe bounds (for example, stop loss 5–60%). Changes apply on the next tick and survive restarts and redeploys. **Reset** returns to the deployed values. These overrides take precedence over `wrangler.toml`, and live-mode hard caps still apply.
+**From the app:** Settings → Trading settings lets you change position size, max open positions, max exposure, daily loss limit, entries per day, stop loss, the take-profit ladder (two levels), trailing stop, max hold, the stale exit, the liquidity-drop exit and the minimum token age. Insights → Strategy lab can fill in the exit settings for you from its backtest (Apply). Each value has safe bounds (for example, stop loss 5–60%). Changes apply on the next tick and survive restarts and redeploys. **Reset** returns to the deployed values. These overrides take precedence over `wrangler.toml`, and live-mode hard caps still apply.
 
 **Everything else:** non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.node.example` works there, as a quoted string. Edit them and push to `main` (option A), or run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
 

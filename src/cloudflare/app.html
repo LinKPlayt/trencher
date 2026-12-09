@@ -180,6 +180,8 @@
   .stepper button { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--surface-2); font-size: 22px; font-weight: 600; }
   .stepper input { width: 76px; height: 40px; text-align: center; border: 0; border-radius: 10px; background: transparent; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
   .stepper input:focus { outline: 2px solid var(--accent); }
+  .setgroup { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 16px 0 2px; }
+  .setgroup:first-child { margin-top: 0; }
   .tag { font-size: 11px; font-weight: 700; color: var(--accent); margin-left: 6px; }
   .savebar { position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); display: flex; gap: 10px; z-index: 3; }
 
@@ -399,7 +401,7 @@
         <div id="stratLearn"></div>
       </div>
       <div class="card">
-        <h2>Risk settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
+        <h2>Trading settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
         <div id="settings"></div>
       </div>
       <div class="savebar" id="saveBar" hidden>
@@ -1130,7 +1132,7 @@
         }))));
       const apply = el('button', { class: 'btn primary block', style: 'margin-top: 12px' }, 'Apply suggested settings');
       apply.addEventListener('click', async () => {
-        if (!(await confirmSheet('Apply the lab\'s exit settings?', 'They change how open and future positions are sold. You can undo this in Settings (Reset to defaults or edit each one).', 'Apply'))) return;
+        if (!(await confirmSheet('Apply the lab\'s exit settings?', 'They change how open and future positions are sold. You can undo this in Settings › Trading settings (Defaults, or edit each one).', 'Apply'))) return;
         try {
           await post('/settings', { changes: Object.fromEntries(sug.changes.map((c) => [c.key, c.to])) });
           toast('Lab settings applied'); settingsList = null; loadLab();
@@ -1162,25 +1164,32 @@
   function renderSettings() {
     if (!settingsList) return;
     const draft = settingsDraft || {};
-    $('settings').replaceChildren(...settingsList.map((s) => {
-      const value = s.key in draft ? draft[s.key] : s.value;
-      const dec = s.step < 1 ? String(s.step).split('.')[1].length : 0;
-      const input = el('input', { type: 'text', inputmode: 'decimal', value: value.toFixed(dec), 'aria-label': s.label });
-      const set = (v) => { v = Math.min(s.max, Math.max(s.min, Math.round(v / s.step) * s.step)); settingsDraft = { ...(settingsDraft || {}), [s.key]: +v.toFixed(dec) }; renderSettings(); };
-      input.addEventListener('change', () => { const v = Number(input.value); if (isFinite(v)) set(v); else renderSettings(); });
-      return el('div', { class: 'setting' }, el('div', { class: 'spread' },
-        el('div', null, el('div', { style: 'font-weight: 600' }, s.label, s.unit ? el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + s.unit) : null, s.overridden || s.key in draft ? el('span', { class: 'tag' }, s.key in draft ? 'EDITED' : 'CUSTOM') : null)),
-        el('div', { class: 'stepper' }, el('button', { 'aria-label': 'decrease', onclick: () => set(value - s.step) }, MINUS), input, el('button', { 'aria-label': 'increase', onclick: () => set(value + s.step) }, '+'))),
-        el('div', { class: 'help' }, s.help + ' Default ' + s.default + (s.unit ? ' ' + s.unit : '') + '.'));
-    }));
+    const rows = [];
+    let group = null;
+    for (const s of settingsList) {
+      if (s.group && s.group !== group) { group = s.group; rows.push(el('h3', { class: 'setgroup' }, group)); }
+      rows.push(settingRow(s, draft));
+    }
+    $('settings').replaceChildren(...rows);
     $('saveBar').hidden = !settingsDraft || Object.keys(settingsDraft).length === 0;
+  }
+  function settingRow(s, draft) {
+    const value = s.key in draft ? draft[s.key] : s.value;
+    const dec = s.step < 1 ? String(s.step).split('.')[1].length : 0;
+    const input = el('input', { type: 'text', inputmode: 'decimal', value: value.toFixed(dec), 'aria-label': s.label });
+    const set = (v) => { v = Math.min(s.max, Math.max(s.min, Math.round(v / s.step) * s.step)); settingsDraft = { ...(settingsDraft || {}), [s.key]: +v.toFixed(dec) }; renderSettings(); };
+    input.addEventListener('change', () => { const v = Number(input.value); if (isFinite(v)) set(v); else renderSettings(); });
+    return el('div', { class: 'setting' }, el('div', { class: 'spread' },
+      el('div', null, el('div', { style: 'font-weight: 600' }, s.label, s.unit ? el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + s.unit) : null, s.overridden || s.key in draft ? el('span', { class: 'tag' }, s.key in draft ? 'EDITED' : 'CUSTOM') : null)),
+      el('div', { class: 'stepper' }, el('button', { 'aria-label': 'decrease', onclick: () => set(value - s.step) }, MINUS), input, el('button', { 'aria-label': 'increase', onclick: () => set(value + s.step) }, '+'))),
+      el('div', { class: 'help' }, s.help + ' Default ' + s.default + (s.unit === '%' ? '%' : s.unit ? ' ' + s.unit : '') + '.'));
   }
   $('saveSettings').addEventListener('click', async () => {
     try { settingsList = await post('/settings', { changes: settingsDraft }); settingsDraft = null; renderSettings(); toast('Settings saved'); refresh(); } catch (e) { toast(e.message); }
   });
   $('discardSettings').addEventListener('click', () => { settingsDraft = null; renderSettings(); });
   $('resetSettings').addEventListener('click', async () => {
-    if (!(await confirmSheet('Reset risk settings?', 'Every setting goes back to the value in wrangler.toml.', 'Reset to defaults'))) return;
+    if (!(await confirmSheet('Reset trading settings?', 'Every setting goes back to the value in wrangler.toml.', 'Reset to defaults'))) return;
     try { settingsList = await post('/settings', { reset: true }); settingsDraft = null; renderSettings(); toast('Back to defaults'); } catch (e) { toast(e.message); }
   });
 

@@ -10,7 +10,8 @@
  * - Paths are sampled every 3 minutes (first hour) then every 15, so peaks and dips between samples are
  *   missed; stops fill at the next sampled price (gaps included), which is pessimistic for stops and
  *   optimistic for nothing.
- * - Costs are the paper executor's (extra slippage each way + network fee), not live route quotes.
+ * - Costs are the paper executor's (extra slippage each way + network fee) plus half of each token's measured
+ *   round-trip loss per side (price impact at the position size, from the Jupiter quote at screening).
  * - Past paths do not guarantee future ones: the tuner only suggests settings that also win on the most
  *   recent 30% of tokens it did not tune on, with a minimum sample.
  */
@@ -124,11 +125,16 @@ export interface Stats {
   exits: Record<string, number>;
 }
 
-export function evaluate(paths: PricePath[], p: ExitParams, cost: CostModel): Stats {
+/**
+ * `extraSlip[i]`: additional slippage per side for path i, % (e.g. half the token's measured round-trip loss, which
+ * includes price impact at the position size).
+ */
+export function evaluate(paths: PricePath[], p: ExitParams, cost: CostModel, extraSlip?: number[]): Stats {
   let total = 0, wins = 0, gp = 0, gl = 0, worst = Infinity, best = -Infinity;
   const exits: Record<string, number> = {};
-  for (const path of paths) {
-    const r = simulate(path, p, cost);
+  for (let i = 0; i < paths.length; i++) {
+    const x = extraSlip?.[i] ?? 0;
+    const r = simulate(paths[i]!, p, x > 0 ? { ...cost, slippagePct: cost.slippagePct + x } : cost);
     total += r.ret;
     if (r.ret > 0) { wins++; gp += r.ret; } else gl -= r.ret;
     worst = Math.min(worst, r.ret);
@@ -192,9 +198,9 @@ const objective = (s: Stats) => s.avgRet + 0.02 * Math.max(-1, s.worst);
  * repeat until nothing improves (at most `rounds`). Cheap enough for a Worker request: about
  * 50 evaluations per round.
  */
-export function tune(paths: PricePath[], start: ExitParams, cost: CostModel, rounds = 3): { params: ExitParams; stats: Stats; evaluations: number } {
+export function tune(paths: PricePath[], start: ExitParams, cost: CostModel, rounds = 3, extraSlip?: number[]): { params: ExitParams; stats: Stats; evaluations: number } {
   let best = start;
-  let bestStats = evaluate(paths, best, cost);
+  let bestStats = evaluate(paths, best, cost, extraSlip);
   let evaluations = 1;
   for (let r = 0; r < rounds; r++) {
     let improved = false;
@@ -202,7 +208,7 @@ export function tune(paths: PricePath[], start: ExitParams, cost: CostModel, rou
       for (const v of GRID[k]) {
         if (get(best, k) === v) continue;
         const cand = withKnob(best, k, v);
-        const s = evaluate(paths, cand, cost);
+        const s = evaluate(paths, cand, cost, extraSlip);
         evaluations++;
         if (objective(s) > objective(bestStats) + 1e-9) { best = cand; bestStats = s; improved = true; }
       }
@@ -212,7 +218,12 @@ export function tune(paths: PricePath[], start: ExitParams, cost: CostModel, rou
   return { params: best, stats: bestStats, evaluations };
 }
 
-export interface LabSample { at: number; path: PricePath }
+export interface LabSample {
+  at: number;
+  path: PricePath;
+  /** Extra slippage per side for this token, % (half its measured round-trip loss). */
+  extraSlipPct?: number;
+}
 
 export interface LabReport {
   /** Tokens with a recorded path, after the cut-off. */
@@ -246,7 +257,8 @@ export const SETTING_OF: Record<Knob, { key: string; label: string; toSetting: (
 export function lab(samples: LabSample[], current: ExitParams, cost: CostModel, minSamples = MIN_LAB_SAMPLES): LabReport {
   const sorted = [...samples].sort((a, b) => a.at - b.at);
   const paths = sorted.map((s) => s.path);
-  const all = evaluate(paths, current, cost);
+  const extra = sorted.map((s) => s.extraSlipPct ?? 0);
+  const all = evaluate(paths, current, cost, extra);
   const base: LabReport = { samples: paths.length, minSamples, current: { params: current, all }, verdict: '', cost };
   if (paths.length < minSamples) {
     base.verdict = `Needs ${minSamples} tracked tokens that passed the filters; has ${paths.length}. Keep the bot running.`;
@@ -254,10 +266,11 @@ export function lab(samples: LabSample[], current: ExitParams, cost: CostModel, 
   }
   const cut = Math.floor(paths.length * 0.7);
   const train = paths.slice(0, cut), test = paths.slice(cut);
-  const curTrain = evaluate(train, current, cost), curTest = evaluate(test, current, cost);
+  const exTrain = extra.slice(0, cut), exTest = extra.slice(cut);
+  const curTrain = evaluate(train, current, cost, exTrain), curTest = evaluate(test, current, cost, exTest);
   base.current.test = curTest;
-  const t = tune(train, current, cost);
-  const sugTest = evaluate(test, t.params, cost);
+  const t = tune(train, current, cost, 3, exTrain);
+  const sugTest = evaluate(test, t.params, cost, exTest);
   const changes = (Object.keys(GRID) as Knob[])
     .filter((k) => get(current, k) !== get(t.params, k))
     .map((k) => ({ key: SETTING_OF[k].key, label: SETTING_OF[k].label, from: SETTING_OF[k].toSetting(get(current, k)), to: SETTING_OF[k].toSetting(get(t.params, k)) }));
@@ -270,7 +283,7 @@ export function lab(samples: LabSample[], current: ExitParams, cost: CostModel, 
       : 'No change beat your current settings.';
     return base;
   }
-  base.suggested = { params: t.params, all: evaluate(paths, t.params, cost), train: t.stats, test: sugTest, changes };
+  base.suggested = { params: t.params, all: evaluate(paths, t.params, cost, extra), train: t.stats, test: sugTest, changes };
   base.verdict = `Suggested settings made ${pctStr(sugTest.avgRet)} per trade on the newest ${test.length} tokens vs ${pctStr(curTest.avgRet)} with yours.`;
   return base;
 }

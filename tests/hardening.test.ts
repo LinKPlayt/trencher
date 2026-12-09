@@ -140,3 +140,15 @@ describe('Engine hung-tick recovery', () => {
     expect(alerts.some((a) => /hung/.test(a))).toBe(true);
   });
 });
+
+describe('Daily recap and the strategy lab', () => {
+  it('mentions a lab suggestion, and never fails because of the lab', () => {
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const history = new History(db);
+    const ok = new DailyRecap(db, { portfolio: pf, history, lab: () => ({ suggested: { test: { avgRet: 0.123 } } }) }, () => {});
+    expect(ok.build().body).toMatch(/Strategy lab found better exit settings \(\+12\.3% per trade/);
+    const broken = new DailyRecap(db, { portfolio: pf, history, lab: () => { throw new Error('boom'); } }, () => {});
+    expect(broken.build().body).not.toMatch(/Strategy lab/);
+  });
+});

@@ -27,7 +27,7 @@ The decoders are tested against real mainnet transactions in `tests/fixtures/`.
 pump.fun creates about 50k tokens a day, and almost all of them die on the bonding curve. While a token is on the curve, the dev can't pull liquidity, but holder and price data change very quickly. **Graduation** (the curve fills, about 85 SOL, and migrates to an AMM pool) is the first point where the token has real, measurable liquidity. So by default:
 
 - **Launches** are tracked in memory only. They record the creator, dev buy and launch time, and feed the serial-creator counter.
-- **Graduations** are queued, and the first check happens once the new pool is `MIN_TOKEN_AGE_MINUTES` old, after the usual post-migration dump.
+- **Graduations** are queued, and the first check happens once the new pool is `MIN_TOKEN_AGE_MINUTES` old, after the usual post-migration dump. Any token found to be only too young (for example a DexScreener listing) is rechecked when its pool reaches that age, and the wait doesn't count against its checks.
 - To also screen tokens still on the curve, set `ENTRY_ON_BONDING_CURVE=true` (not recommended).
 
 ## Watchlist scheduling

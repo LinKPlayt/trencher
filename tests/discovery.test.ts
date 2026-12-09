@@ -84,6 +84,23 @@ describe('Watchlist', () => {
     expect(w.recordCheck('P', [{ id: 'freeze_authority', pass: false, severity: 'hard', reason: '' }], 0)).toBe('dropped');
   });
 
+  it('defers a too-young token without spending a check, and follows a changed minimum age', () => {
+    const w = new Watchlist({ ...opts, maxChecks: 2 });
+    w.ingest(ev('listing', 'Y', 0));
+    for (let i = 0; i < 5; i++) expect(w.deferUntil('Y', 90 * MIN, 'token_age: age 5m', i * MIN)).toBe(true);
+    expect(w.get('Y')).toMatchObject({ checks: 0, state: 'queued', nextCheckAt: 90 * MIN, lastReason: 'token_age: age 5m' });
+    expect(w.due(89 * MIN)).toHaveLength(0);
+    expect(w.due(90 * MIN).map((e) => e.mint)).toEqual(['Y']);
+    expect(w.deferUntil('Y', 80 * 60 * MIN, 'x', 0)).toBe(false); // would be past max age
+    expect(w.get('Y')!.state).toBe('dropped');
+
+    const live = { minutes: 10 };
+    const w2 = new Watchlist({ ...opts, get minAgeMs() { return live.minutes * MIN; } });
+    live.minutes = 90;
+    w2.ingest(ev('graduation', 'G', 0));
+    expect(w2.get('G')!.nextCheckAt).toBe(90 * MIN);
+  });
+
   it('drops after max checks and when too old', () => {
     const w = new Watchlist({ ...opts, maxChecks: 2 });
     w.ingest(ev('listing', 'X', 0));

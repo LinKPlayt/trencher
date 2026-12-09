@@ -152,6 +152,21 @@ export class Watchlist {
     return out.slice(0, limit);
   }
 
+  /**
+   * A token that is only too young: check again once it is old enough, without spending one of its limited checks
+   * (a 90-minute age gate would otherwise use most of them on waiting). Returns false if the entry is gone or dropped.
+   */
+  deferUntil(mint: string, at: number, reason: string, now = Date.now()): boolean {
+    const e = this.entries.get(mint);
+    if (!e || e.state === 'dropped') return false;
+    if (at - originOf(e) > this.o.maxAgeMs) { this.drop(e, 'too old'); return false; }
+    this.touch(mint);
+    e.lastReason = reason;
+    e.state = 'queued';
+    e.nextCheckAt = Math.max(at, now + 60_000);
+    return true;
+  }
+
   /** Record a screening outcome and decide what happens next. */
   recordCheck(mint: string, failed: FilterResult[], now = Date.now()): WatchState {
     const e = this.entries.get(mint);

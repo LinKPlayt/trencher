@@ -287,11 +287,17 @@ export class Engine {
       const launch = this.launchInfo(entry);
       const snap: TokenSnapshot = { mint: entry.mint, symbol: pre.symbol ?? entry.symbol ?? '?', name: pre.name ?? '?', market: pre.market, launch, fetchedAt: Date.now() };
       const v = preScreen(snap, this.d.cfg);
-      if (v.safe) survivors.push({ entry, pre, launch });
-      else {
-        const state = watchlist.recordCheck(entry.mint, failures(v));
-        log.debug(`wait ${snap.symbol}: ${entry.lastReason}`, { mint: entry.mint, state });
+      if (v.safe) { survivors.push({ entry, pre, launch }); continue; }
+      // Only too young (MIN_TOKEN_AGE_MINUTES): come back exactly when it is old enough, without using up a check.
+      const hard = v.results.filter((x) => !x.pass && x.severity === 'hard');
+      const created = pre.market?.pairCreatedAt;
+      const minAgeMs = this.d.cfg.safety.minTokenAgeMinutes * 60_000;
+      if (hard.length === 1 && hard[0]!.id === 'token_age' && created && Date.now() - created < minAgeMs) {
+        watchlist.deferUntil(entry.mint, created + minAgeMs + 30_000, `token_age: ${hard[0]!.reason}`);
+        continue;
       }
+      const state = watchlist.recordCheck(entry.mint, failures(v));
+      log.debug(`wait ${snap.symbol}: ${entry.lastReason}`, { mint: entry.mint, state });
     }
 
     const passed: ScreenResult[] = [];

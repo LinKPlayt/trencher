@@ -48,8 +48,8 @@ export function costOf(c: Config): CostModel {
  * token age, and tunes the exits (see strategy/backtest.ts). Reads at most MAX_ROWS rows; writes nothing.
  */
 export function runLab(sql: Sql, c: Config, now = Date.now()): StrategyLab {
-  const rows = sql.all<{ first_at: number; path: string | null; rugged: number; age: number | null }>(
-    `SELECT o.first_at, o.path, o.rugged, json_extract(s.features, '$.ageMin') AS age
+  const rows = sql.all<{ first_at: number; path: string | null; rugged: number; age: number | null; rt: number | null }>(
+    `SELECT o.first_at, o.path, o.rugged, json_extract(s.features, '$.ageMin') AS age, json_extract(s.features, '$.rtLoss') AS rt
      FROM outcomes o LEFT JOIN screenings s ON s.mint = o.mint AND s.at = o.first_at
      WHERE o.done = 1 AND o.verdict = 'pass' AND o.path IS NOT NULL
      ORDER BY o.first_at DESC LIMIT ?`, MAX_ROWS);
@@ -58,13 +58,15 @@ export function runLab(sql: Sql, c: Config, now = Date.now()): StrategyLab {
     const path = parsePath(r.path);
     // Rows tracked before paths were recorded start mid-way: replaying them from there would be wrong.
     if (!path || path[0]![0] !== 0 || path.length < 2) continue;
-    all.push({ at: r.first_at, path, age: typeof r.age === 'number' ? r.age : undefined, rugged: r.rugged === 1 });
+    // Measured round-trip loss (price impact both ways at the position size): half of it on each side.
+    const rt = typeof r.rt === 'number' && Number.isFinite(r.rt) ? Math.max(0, Math.min(20, r.rt)) : 0;
+    all.push({ at: r.first_at, path, extraSlipPct: rt / 2, age: typeof r.age === 'number' ? r.age : undefined, rugged: r.rugged === 1 });
   }
   const current = exitParamsOf(c);
   const cost = costOf(c);
   const byAge = AGE_BUCKETS.map((b) => {
     const xs = all.filter((s) => s.age !== undefined && s.age >= b.lo && s.age < b.hi);
-    return { label: b.label, n: xs.length, rugged: xs.filter((s) => s.rugged).length, stats: evaluate(xs.map((s) => s.path), current, cost) };
+    return { label: b.label, n: xs.length, rugged: xs.filter((s) => s.rugged).length, stats: evaluate(xs.map((s) => s.path), current, cost, xs.map((s) => s.extraSlipPct ?? 0)) };
   }).filter((b) => b.n > 0);
   const minAge = c.safety.minTokenAgeMinutes;
   const eligible = all.filter((s) => s.age === undefined || s.age >= minAge);

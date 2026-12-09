@@ -182,3 +182,14 @@ describe('momentum-v2 does not buy on age alone', () => {
     expect(d!.rationale).not.toMatch(/survived/);
   });
 });
+
+describe('per-token costs', () => {
+  it('charges each token its own measured price impact', () => {
+    const paths: PricePath[] = [[[0, 1], [130, 1.2]], [[0, 1], [130, 1.2]]];
+    const p = { ...P, staleAfterMinutes: 0, tp: [] };
+    const flat = evaluate(paths, p, FREE);
+    const costly = evaluate(paths, p, FREE, [0, 5]);
+    expect(costly.avgRet).toBeLessThan(flat.avgRet);
+    expect(simulate(paths[1]!, p, { slippagePct: 5, feeFrac: 0 }).ret).toBeCloseTo(0.95 * 1.2 * 0.95 - 1, 6);
+  });
+});

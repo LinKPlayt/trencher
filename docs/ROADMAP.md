@@ -124,6 +124,12 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] The self-learning model labels outcomes by replaying the current exits on their price paths
 - [x] Take-profit ladder, stale exit and minimum age added to in-app settings
 
+## Phase 20: Strategy refinements ✅
+- [x] Too-young tokens are rechecked exactly when old enough, without using up watchlist checks (the 90-minute gate used most of them on waiting); a changed minimum age applies to the watchlist at once
+- [x] Backtests and the learner's labels charge each token its own measured price impact
+- [x] The daily recap mentions a Strategy lab suggestion
+- [x] Trading settings grouped into Size and limits, Exits (in sell order) and Entries
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

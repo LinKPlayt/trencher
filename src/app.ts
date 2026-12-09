@@ -140,7 +140,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   // Seed the SOL trend from stored snapshots, so the regime gate isn't blind for an hour after a restart or deploy.
   for (const pt of history.equity(config.mode, 3 * 3_600_000, Date.now(), 1000)) if (pt.solUsd) solPrice.add(pt.solUsd, pt.at);
   const regime = new MarketRegime(sql, solPrice, config.regime);
-  const recap = new DailyRecap(sql, { portfolio, history, regime, solPrice }, (title, body) => alerter.send('info', body, title));
+  const recap = new DailyRecap(sql, { portfolio, history, regime, solPrice, lab: () => app.lab() }, (title, body) => alerter.send('info', body, title));
   if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
   const risk = new RiskManager(config.risk, controls);
   const engine = new Engine({

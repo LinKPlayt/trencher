@@ -18,7 +18,7 @@ export class DailyRecap {
 
   constructor(
     sql: Sql,
-    private d: { portfolio: Portfolio; history: History; regime?: MarketRegime; solPrice?: SolPrice },
+    private d: { portfolio: Portfolio; history: History; regime?: MarketRegime; solPrice?: SolPrice; lab?: () => { suggested?: { test: { avgRet: number } } } },
     private send: (title: string, body: string) => void,
   ) { this.kv = new KeyValue(sql); }
 
@@ -70,6 +70,9 @@ export class DailyRecap {
     parts.push(`${pf.positions.length} open position${pf.positions.length === 1 ? '' : 's'}.`);
     const reg = this.d.regime?.current(now);
     if (reg && reg.state !== 'normal') parts.push(`Market ${reg.state}: ${reg.reasons.join('; ')}.`);
+    let sug: { test: { avgRet: number } } | undefined;
+    try { sug = this.d.lab?.().suggested; } catch { /* the recap never fails over the lab */ }
+    if (sug) parts.push(`Strategy lab found better exit settings (${sign(sug.test.avgRet)}${(sug.test.avgRet * 100).toFixed(1)}% per trade on recent tokens): see Insights.`);
     return { title: `Daily recap (${pf.mode})`, body: parts.join(' ') };
   }
 }

@@ -42,7 +42,8 @@ export function createDiscovery(cfg: Config, db: Sql, opts: { leanStorage?: bool
   const maxAgeMs = cfg.safety.maxTokenAgeHours * 3_600_000;
   const watchlist = new Watchlist({
     entryOnBondingCurve: cfg.discovery.entryOnBondingCurve,
-    minAgeMs: cfg.safety.minTokenAgeMinutes * 60_000,
+    // A getter: the minimum age can be changed from the app at runtime.
+    get minAgeMs() { return cfg.safety.minTokenAgeMinutes * 60_000; },
     maxAgeMs,
     maxEntries: cfg.discovery.watchlistMaxEntries,
     maxChecks: 12,

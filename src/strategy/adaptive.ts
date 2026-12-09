@@ -182,9 +182,14 @@ export class AdaptiveStrategy implements Strategy {
        FROM outcomes o JOIN screenings s ON s.mint = o.mint AND s.at = o.first_at
        WHERE o.done = 1 ORDER BY o.first_at DESC LIMIT ?`, MAX_SAMPLES);
     const exits = this.o.exits?.();
-    const label = (r: (typeof rows)[number]) => {
+    const label = (r: (typeof rows)[number], f: Raw) => {
       const path = exits ? parsePath(r.path) : undefined;
-      if (exits && path && path[0]![0] === 0 && path.length >= 2) return simulate(path, exits.params, exits.cost).ret > 0;
+      if (exits && path && path[0]![0] === 0 && path.length >= 2) {
+        // Same costs as the Strategy lab: half the token's measured round-trip loss on each side.
+        const rt = num(f.rtLoss);
+        const extra = rt === undefined ? 0 : Math.max(0, Math.min(20, rt)) / 2;
+        return simulate(path, exits.params, { ...exits.cost, slippagePct: exits.cost.slippagePct + extra }).ret > 0;
+      }
       return isWin(r);
     };
     return rows.reverse().map((r) => {
@@ -192,7 +197,7 @@ export class AdaptiveStrategy implements Strategy {
       try { f = JSON.parse(r.features) as Raw; } catch { /* keep empty */ }
       const pass = r.verdict === 'pass';
       // Tokens that passed every filter are what the strategy will actually judge: weight them up.
-      return { x: FEATURES.map((ft) => ft.get(f, r.score)), y: label(r) ? 1 : 0, w: pass ? 3 : 1, pass };
+      return { x: FEATURES.map((ft) => ft.get(f, r.score)), y: label(r, f) ? 1 : 0, w: pass ? 3 : 1, pass };
     });
   }
 

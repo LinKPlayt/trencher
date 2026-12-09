@@ -87,3 +87,26 @@ describe('Engine position management', () => {
     expect(engine.status().gate.ok).toBe(false);
   });
 });
+
+describe('Engine: minimum token age', () => {
+  it('waits for a too-young pool without spending its checks', async () => {
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    const hub = new DiscoveryHub([], watchlist);
+    const created = Date.now() - 20 * 60_000;
+    const fetchPairs = async (mints: string[]) => new Map<string, DsPair[]>(mints.map((m) => [m, [{
+      chainId: 'solana', dexId: 'pumpswap', pairAddress: 'P', baseToken: { address: m, symbol: m, name: m }, quoteToken: { symbol: 'SOL' },
+      priceUsd: '1', liquidity: { usd: 50_000 }, pairCreatedAt: created,
+    } as unknown as DsPair]]));
+    const engine = new Engine({ cfg, jup: {} as never, executor: new FakeExecutor(), portfolio: pf, risk: new RiskManager(cfg.risk, controls), strategy: new MomentumStrategy(), hub, controls, fetchPairs });
+    watchlist.ingest({ mint: 'YOUNG', kind: 'listing', source: 'dexscreener', platform: 'dexscreener', detectedAt: Date.now() });
+    await engine.tick();
+    const e = watchlist.get('YOUNG')!;
+    expect(e.checks).toBe(0);
+    expect(e.state).toBe('queued');
+    expect(e.nextCheckAt).toBe(created + cfg.safety.minTokenAgeMinutes * 60_000 + 30_000);
+    expect(e.lastReason).toMatch(/^token_age/);
+  });
+});
