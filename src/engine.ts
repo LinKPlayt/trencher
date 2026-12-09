@@ -513,8 +513,11 @@ export class Engine {
       const closed = pf.sell(mint, amount, fill.solReceived, reason, { route: fill.route, signature: fill.signature });
       this.sellFailAlerted.delete(mint);
       if (closed) {
-        // Rugged tokens stay dropped forever; others may be re-screened after a cooldown.
-        if (!this.d.hub.creators.isRugged(mint)) this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
+        // Only a token that made money may be bought again (after a cooldown). Rugged tokens, and tokens that hit a
+        // stop or otherwise lost money, stay dropped: re-buying a loser is rarely a good bet.
+        if (this.d.hub.creators.isRugged(mint)) { /* stays dropped */ }
+        else if (closed.pnlSol < 0) this.d.hub.watchlist.drop(mint, 'sold at a loss');
+        else this.d.hub.watchlist.requeue(mint, Date.now() + REENTRY_COOLDOWN_MS);
         this.recordEquity(true);
         log.info(`SELL ${p.symbol} ${reason}`, { pnlSol: +closed.pnlSol.toFixed(4), pnlPct: +closed.pnlPct.toFixed(1), sig: fill.signature });
         const sign = closed.pnlSol >= 0 ? '+' : '';

@@ -363,3 +363,26 @@ describe('data feed outages at startup', () => {
     expect(alerts).toHaveLength(1);
   });
 });
+
+describe('re-entry after a sell', () => {
+  it('only a token sold at a profit can be bought again; a loser stays dropped', async () => {
+    const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal' });
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 5);
+    const controls = new Controls(db);
+    const watchlist = new Watchlist({ entryOnBondingCurve: false, minAgeMs: 0, maxAgeMs: 1e12, maxEntries: 100, maxChecks: 5 });
+    for (const m of ['WIN', 'LOSE']) {
+      watchlist.ingest({ mint: m, kind: 'graduation', source: 'pumpportal', platform: 'pump.fun', detectedAt: Date.now(), eventAt: Date.now() });
+      watchlist.drop(m, 'bought');
+    }
+    const proceeds: Record<string, number> = { WIN: 0.15, LOSE: 0.07 };
+    const ex = { kind: 'paper' as const, buy: async () => ({ tokenAmountRaw: 1n, solSpent: 0.1, route: 'x' }),
+      sell: async (m: string) => ({ solReceived: proceeds[m]!, route: 'x' }), valueOf: async () => 0.1 };
+    const engine = new Engine({ cfg, jup: {} as never, executor: ex, portfolio: pf, risk: new RiskManager(cfg.risk, controls),
+      strategy: new MomentumStrategy(), hub: new DiscoveryHub([], watchlist), controls, fetchPairs: async () => new Map() });
+    for (const m of ['WIN', 'LOSE']) { pf.open({ mint: m, symbol: m, tokensRaw: 1_000_000n, costSol: 0.1 }); await engine.exit(m, 1, 'test'); }
+    expect(watchlist.get('WIN')!.state).toBe('queued');
+    expect(watchlist.get('WIN')!.nextCheckAt).toBeGreaterThan(Date.now() + 5 * 3_600_000); // after the cooldown
+    expect(watchlist.get('LOSE')).toMatchObject({ state: 'dropped', lastReason: 'sold at a loss' });
+  });
+});

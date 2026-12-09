@@ -52,7 +52,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 
 - **Position checks:** while holding, positions are re-priced every `POSITION_CHECK_SECONDS` (7) between full 15-second loops, so a stop reacts in seconds rather than up to 15.
 
-Every tick, each open position is valued with a live sell quote for its full size, so price impact is included. Pool liquidity comes from one batched DexScreener call. The first rule that fires wins:
+Every tick, each open position is valued with a live sell quote for its full size, so price impact is included. In paper mode the value also takes the same slippage haircut and fee as a paper sell, so stops and take-profits are judged on what selling would actually return. Pool liquidity comes from one batched DexScreener call. The first rule that fires wins:
 
 | # | Rule | Setting | Sells |
 |---|------|---------|-------|
@@ -67,6 +67,7 @@ Every tick, each open position is valued with a live sell quote for its full siz
 Exits that don't wait for a tick:
 
 - **Rug feed alert:** a held token appears in RugCheck's live rug feed. The bot sells immediately.
+- **After a sell:** a token sold at a profit can be bought again after a 6-hour cooldown. A token sold at a loss (a stop, a rug, a stale exit) is dropped for good.
 - **Write-off:** no sell route for 20 checks in a row *and* either no pool left, or the token is a confirmed rug whose emergency sell keeps failing (DexScreener can show a drained pool for a while).
 - **No price, pool still there:** if a position can't be valued for 10 checks in a row and is past `MAX_HOLD_MINUTES` (or for 30 checks in any case), it is sold at whatever the market gives, so it can't sit open with its exits unable to run. The position is booked as a total loss, so it stops blocking capacity.
 - **Dust:** a partial sell that would leave less than 0.003 SOL sells everything instead.

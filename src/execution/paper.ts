@@ -26,8 +26,10 @@ export class PaperExecutor implements Executor {
     return { solReceived: Math.max(0, (Number(q.outAmount) / LAMPORTS_PER_SOL) * this.keep - this.feeSolPerTx), route: routeOf(q) };
   }
 
-  valueOf(mint: string, tokenAmountRaw: bigint): Promise<number> {
-    return this.jup.solValueOf(mint, tokenAmountRaw, this.slippageBps);
+  /** What selling now would return, with the same haircut and fee as sell(): stops and take-profits judge real exits. */
+  async valueOf(mint: string, tokenAmountRaw: bigint): Promise<number> {
+    const quoted = await this.jup.solValueOf(mint, tokenAmountRaw, this.slippageBps);
+    return Math.max(0, quoted * this.keep - this.feeSolPerTx);
   }
 }
 

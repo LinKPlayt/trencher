@@ -109,6 +109,12 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Alerts when discovery goes quiet for 20+ min or the rug feed is down for 10+ min, and when they recover
 - [x] A manual sell that fails says so instead of reporting success
 
+## Phase 18: Consistency pass ✅
+- [x] Paper valuation applies the same haircut and fee as a paper sell (stops fired on a value about 1.5% better than a sale returned)
+- [x] Tokens sold at a loss are never re-bought; only profitable exits go back on the watchlist after the cooldown
+- [x] Home shows what open positions are worth (cash + positions now adds up to equity; it showed their cost)
+- [x] The equity chart explains an empty range when the bot was offline, instead of saying the curve is still filling in
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

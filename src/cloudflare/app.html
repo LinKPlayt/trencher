@@ -624,7 +624,8 @@
     // Hero
     $('heroEquity').replaceChildren(fmt(e.equity, 3) + ' ', el('small', null, 'SOL'));
     $('heroUsd').textContent = sol ? '≈ ' + usd(e.equity * sol) : '';
-    $('heroSub').textContent = 'Cash ' + fmt(e.cash, 3) + ' · in positions ' + fmt(e.exposure, 3) + ' SOL';
+    // Equity = cash + what open positions are worth now (not what they cost), so the two parts add up.
+    $('heroSub').textContent = 'Cash ' + fmt(e.cash, 3) + ' · positions worth ' + fmt(e.equity - e.cash, 3) + ' SOL';
     const start = d.startingSol;
     const total = d.mode === 'paper' && start ? e.equity - start : null;
     $('heroChips').replaceChildren(...[
@@ -637,7 +638,7 @@
     lineChart($('equityChart'), d.equity.map((p) => ({ x: p.at, y: p.equitySol })), {
       height: 190, baseline: start && d.mode === 'paper' ? start : null,
       fmtY: (y) => fmt(y, 3) + ' SOL', fmtX: (x) => new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
-      empty: 'The curve fills in as the bot runs (a point every 5 minutes).',
+      empty: range === 'all' || !(d.report && d.report.trades && d.report.trades.n) ? 'The curve fills in as the bot runs (a point every 5 minutes).' : 'Not enough points in this range (the bot may have been offline). Try ' + (range === '24h' ? '7D or ALL.' : 'ALL.'),
     });
 
     // Holding now: every open position at a glance (tap for details).

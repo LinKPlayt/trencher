@@ -63,6 +63,11 @@ describe('PaperExecutor extra slippage', () => {
     const sell = await ex.sell('M', 1_000_000n); // quote: 1e9 lamports = 1 SOL
     expect(sell.solReceived).toBeCloseTo(0.98);
   });
+
+  it('values a position at what selling it would return (same haircut and fee as a sell)', async () => {
+    const j = { solValueOf: async () => 1 } as unknown as JupiterClient;
+    expect(await new PaperExecutor(j, 300, 2, 0.0005).valueOf('M', 1n)).toBeCloseTo(0.98 - 0.0005);
+  });
 });
 
 describe('Alerter', () => {
