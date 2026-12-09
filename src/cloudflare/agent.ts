@@ -224,6 +224,7 @@ export class TraderAgent {
         case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
         case '/marks': return json(app.history.marks(Number(url.searchParams.get('id'))));
         case '/settings': return json(app.overrides.list());
+        case '/lab': return json(app.lab());
         case '/token': {
           const mint = parseMint(url.searchParams.get('mint') ?? '');
           if (!mint) return json({ error: 'not a Solana token address' }, 400);

@@ -12,7 +12,7 @@ These filters cover the rug-pull checks most widely recommended by the Solana co
 | id | type | check | default |
 |---|---|---|---|
 | `min_liquidity` | hard | Pool liquidity in USD. Thin pools can be drained or manipulated. | ≥ $10k |
-| `token_age` | hard | Skips the first minutes (snipers and bundles dumping) and anything stale. | 10 min – 72 h |
+| `token_age` | hard | Skips the first 90 minutes, when most rugs happen (see [STRATEGY.md](STRATEGY.md#why-these-rules)), and anything stale. | 90 min – 72 h |
 
 ## Stage 1b: Launch context (real-time discovery, free)
 

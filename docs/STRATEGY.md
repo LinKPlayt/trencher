@@ -16,10 +16,14 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
 ```
 
 - **Strategy** (`STRATEGY`) only sees tokens that passed every hard filter. It returns `buy` or `skip` with a conviction from 0 to 1 and a rationale. Every decision is journaled.
-  - `momentum` (`momentum-v1`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend (only while buyers are still at least 45% of trades), buy pressure, and volume relative to liquidity. It subtracts for sellers dominating (under 40% buys), churned volume (over 8x liquidity in an hour) and a fresh pump (a pool under 30 minutes old already up 60%+, a heavy penalty). It buys at a conviction above 0.5.
+  - `momentum` (`momentum-v2`): a deterministic score. It weighs the safety score (50%), a healthy rather than parabolic 1h trend (only while buyers are still at least 45% of trades), buy pressure, and volume relative to liquidity. It subtracts for sellers dominating (under 40% buys), churned volume (over 8x liquidity in an hour) and a fresh pump (a pool under 30 minutes old already up 60%+, a heavy penalty). New in v2 (see [Why these rules](#why-these-rules)):
+    - **Pullback, not spike:** a small bonus for a 5-minute dip (0 to -12%) inside a 1-hour uptrend, and a penalty for buying the top of a 5-minute candle up 30%+.
+    - **Survival:** a small bonus for a pool 2 hours or older, only when it is also trending up (an old flat token is not a trade).
+    - **Thin trading:** a penalty under 30 trades in the last hour.
+    - It buys at a conviction above 0.5.
   - `adaptive` (`adaptive-v1`): learns from this bot's own results. Free: no external API, it runs inside the Worker.
     - **Training data:** every finished shadow outcome (below), joined with the features recorded at its screening. Tokens that passed every filter count 3x, since those are what it judges.
-    - **Label (a "win"):** the first take-profit (+50%) was reached and the stop (-25%) was never touched, or the token was still up 15%+ an hour later without rugging.
+    - **Label (a "win"):** when the token's price path was recorded, the bot's *current* exit rules are replayed on it (the same simulator as the Strategy lab) and a win is a trade that would have made money after costs. Older outcomes without a path fall back to: the first take-profit (+50%) was reached and the stop (-25%) was never touched, or the token was still up 15%+ an hour later without rugging.
     - **Model:** an L2-regularised logistic regression over about 20 features (safety score, liquidity, volume/liquidity, buy pressure, price changes, holder concentration, insider and bundle shares, round-trip cost and others). It retrains every 30 minutes when there are new outcomes; the model is stored in the database.
     - **Buying:** only candidates whose predicted win chance is in the top quarter of what usually passes the filters (and above the base win rate). Conviction, and so size, grows with the margin. The rationale names the features that drove the call.
     - **Notifications:** you get a push when it becomes ready to decide, and if it later drops below the bar.
@@ -44,7 +48,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
   - If the RPC call fails, the buy is refused, but the token stays on the watchlist.
 - After a full exit, a token can't be re-bought for 6 hours. A rugged token is never re-bought.
 
-- **In-app settings:** the size, position, exposure, loss-limit, stop, trailing, max-hold and liquidity-drop settings can be changed from the iPhone app within fixed bounds. They are stored in the database and override the deployed config. See [DEPLOY.md](DEPLOY.md#changing-settings).
+- **In-app settings:** the size, position, exposure, loss-limit, stop, take-profit ladder (two levels), trailing, max-hold, stale, liquidity-drop and minimum token age settings can be changed from the iPhone app within fixed bounds. They are stored in the database and override the deployed config. See [DEPLOY.md](DEPLOY.md#changing-settings).
 
 - **Screening never pauses:** while entries are closed (losing-streak cooldown, pause, full slots, market risk-off) the bot keeps checking up to 2 tokens per loop, so the journal, the Scanned view and the self-learning model keep getting data. Only the kill switch stops screening.
 
@@ -118,10 +122,31 @@ The report ends with an advisory checklist. Nothing enforces it, but don't fund 
 
 Paper fills use real Jupiter quotes, minus `PAPER_EXTRA_SLIPPAGE_PCT` (1.5% by default) on every fill and a 0.0005 SOL fee per transaction. Live fills are usually still somewhat worse, especially in busy minutes. When going live, start at the smallest size and compare live results with paper results for the same period before scaling up.
 
+## Strategy lab (backtester)
+
+Insights → **Strategy lab** replays exit rules on what tokens actually did, for free and without any outside service.
+
+- **Data:** from schema v9 the journal stores each tracked token's price path, `[minutes since screening, price ÷ screened price]`, in the same row update as every sample (no extra rows). Passed tokens are sampled every 3 minutes in their first hour, then every 15, for 4 hours. A pool that disappears is recorded as a price of 0.
+- **Replay:** for every recent token that passed the filters (the newest 300), it buys at the screened price and runs the same rules in the same order as the live exits: stop (break-even after a take-profit), trailing stop, take-profit ladder, max hold, stale. Costs are the paper executor's: `PAPER_EXTRA_SLIPPAGE_PCT` each way plus the network fee.
+- **Tuning:** it changes one setting at a time over a fixed grid (stop, first take-profit level and size, second level, trailing start and distance, max hold, stale exit) until nothing improves, on the **older 70%** of tokens only. A suggestion is shown only if it also beats your settings on the **newest 30%**, is profitable there, and there are at least 30 tokens. Otherwise it says why (usually: it would be curve-fitting).
+- **Apply** writes the suggested values as in-app settings; Settings → Reset to defaults undoes it.
+- **By token age:** the same replay grouped by how old the pool was when screened. This is how to check the `MIN_TOKEN_AGE_MINUTES` gate on your own data.
+- **Limits:** moves between samples are missed (stops fill at the next sample, gaps included), the liquidity-pull exit isn't modelled, and live costs differ from paper. Past results do not guarantee future ones.
+
+## Why these rules
+
+What public research and this bot's own journal say, and what changed because of it (December 2026):
+
+- **Most rugs happen early.** A study of 76,469 Solana rug pulls put the median time from launch to rug at about 35 minutes, with three quarters within about 93 minutes ([arXiv 2611.13342](https://arxiv.org/pdf/2611.13342)); others find most memecoins show rug traits within the first hour ([arXiv 2608.20271](https://arxiv.org/pdf/2608.20271), [SolRugDetector](https://arxiv.org/html/2603.24625v1)), and nearly all pump.fun tokens show pump-and-dump traits ([Solidus Labs](https://www.soliduslabs.com/reports/solana-rug-pulls-pump-dumps-crypto-compliance)). This bot's own shadow outcomes agreed: of tokens that passed every filter, 79% of those screened under 30 minutes old later rugged, against 8 to 11% of those over 90 minutes. **Change:** `MIN_TOKEN_AGE_MINUTES` default 10 → **90**, editable in the app.
+- **Very few tokens make it.** Under 1-2% of pump.fun launches graduate ([Crypto Briefing](https://cryptobriefing.com/pump-fun-token-survival-rate-study/), [DEXTools](https://www.dextools.io/news/pump-fun-graduation-collapse-solana-fees-2026)). Buying is the exception, so a strict entry is cheap.
+- **Exits are where the edge is, and nobody has a proven rule.** Practitioner guides converge on taking the stake out early (around 2x) and trailing the rest ([DEXTools](https://www.dextools.io/tutorials/memecoin-trading-strategy-take-profits), [MadeOnSol](https://madeonsol.com/blog/solana-memecoin-exit-strategy-guide)); the one public grid-search backtest found the right entry/exit pair matters more than either alone ([backtest](https://ketchupjl.github.io/backtesting)). **Change:** instead of guessing, the Strategy lab tunes the exits on this bot's own recorded paths and only suggests what holds up out of sample.
+- **Chasing candles and dead pools lose to costs.** **Change:** momentum-v2's pullback / spike / thin-trading rules above.
+
 ## Tuning loop
 
 1. Run in paper mode for at least a week.
 2. `npm run report`: look at filter quality first. Loosen filters that reject many tokens that rarely rug but often go 2x. Tighten if passed tokens rug at more than about 10%.
-3. Look at exits by reason. If most losses come from `stale` or `max hold`, entries are weak. If winners get stopped out at break-even and then run, widen the trailing stop or raise the first take-profit.
-4. Change **one thing at a time** and give it several days. Results from a few trades are noise.
-5. To compare `momentum` with `adaptive`, run them over the same period. Each decision is journaled with its strategy name.
+3. Open **Insights → Strategy lab**. If it suggests exit settings, they beat yours on tokens it did not tune on; apply them, or change one setting at a time by hand.
+4. Look at exits by reason. If most losses come from `stale` or `max hold`, entries are weak. If winners get stopped out at break-even and then run, widen the trailing stop or raise the first take-profit.
+5. Change **one thing at a time** and give it several days. Results from a few trades are noise.
+6. To compare `momentum` with `adaptive`, run them over the same period. Each decision is journaled with its strategy name.

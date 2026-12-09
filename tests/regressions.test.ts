@@ -87,7 +87,7 @@ describe('Round 3 fixes', () => {
     const { openDb } = await import('../src/store/db.js');
     const db = openDb(':memory:');
     const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
-    expect(a.strategy.name).toBe('momentum-v1');
+    expect(a.strategy.name).toBe('momentum-v2');
     expect(() => a.setStrategy('ai')).toThrow(/momentum/); // the paid Claude option is gone
     a.setStrategy('adaptive');
     expect(a.engine.status().strategy).toBe('adaptive-v1');
@@ -96,7 +96,7 @@ describe('Round 3 fixes', () => {
     // An "ai" choice saved by an older version, or STRATEGY=ai in old config, falls back to the rules.
     db.run("UPDATE kv SET value = '\"ai\"' WHERE key = 'strategy.choice'");
     const old = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', STRATEGY: 'ai' }), db);
-    expect(old.strategy.name).toBe('momentum-v1');
+    expect(old.strategy.name).toBe('momentum-v2');
     [a, restarted, old].forEach((x) => x.engine.stop());
   });
 

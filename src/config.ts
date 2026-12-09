@@ -70,7 +70,8 @@ const schema = z.object({
 
   // ---- Safety filters ----
   MIN_LIQUIDITY_USD: num(10_000),
-  MIN_TOKEN_AGE_MINUTES: num(10),
+  /** Most rugs happen in the first 1-2 hours after launch (docs/STRATEGY.md, "Why these rules"). */
+  MIN_TOKEN_AGE_MINUTES: num(90),
   MAX_TOKEN_AGE_HOURS: num(72),
   MAX_TOP10_HOLDER_PCT: num(30),
   MAX_SINGLE_HOLDER_PCT: num(10),

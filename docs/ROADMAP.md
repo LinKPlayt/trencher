@@ -115,11 +115,20 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Home shows what open positions are worth (cash + positions now adds up to equity; it showed their cost)
 - [x] The equity chart explains an empty range when the bot was offline, instead of saying the curve is still filling in
 
+## Phase 19: Evidence-based strategy ✅
+- [x] Shadow outcomes record each token's price path (schema v9, no extra rows)
+- [x] Exit backtester replaying the live exit rules with paper costs, and an auto-tuner with a time-split check (tune on older 70%, verify on newest 30%)
+- [x] Insights → Strategy lab: current vs suggested exits, results by token age, one-tap Apply
+- [x] Minimum token age 10 → 90 minutes, from rug-timing research and this bot's own outcomes; editable in the app
+- [x] momentum-v2: pullback bonus, 5-minute-spike and thin-trading penalties, survival bonus only in an uptrend
+- [x] The self-learning model labels outcomes by replaying the current exits on their price paths
+- [x] Take-profit ladder, stale exit and minimum age added to in-app settings
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
 - Jito bundles with tips for sends, and dynamic priority fees from recent fee levels
-- A backtest harness that replays recorded screenings and shadow outcomes to test exit settings offline
+- Backtest entry rules too (replay recorded screenings through the strategy, not only exits)
 - Multiple strategies with capital split between them, and A/B comparison on the same candidate flow
 - Sweep profits from the bot wallet to a cold wallet
 

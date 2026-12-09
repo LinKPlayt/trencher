@@ -2,11 +2,14 @@ import type { ScreenResult } from '../safety/screener.js';
 import type { Decision, Strategy, StrategyContext } from './strategy.js';
 
 /**
- * Baseline rule-based momentum strategy.
- * Prefers safe tokens with healthy, non-parabolic momentum and real two-sided flow.
+ * Rule-based momentum strategy (v2).
+ * Prefers safe tokens with healthy, non-parabolic momentum and real two-sided flow. v2 adds what the research
+ * and this bot's own journal agree on (docs/STRATEGY.md, "Why these rules"): most memecoin rugs happen in the first
+ * one to two hours, so age is rewarded (the hard age gate is MIN_TOKEN_AGE_MINUTES); buying a dip inside an uptrend
+ * beats chasing a 5-minute spike; and pools with almost no trading go nowhere.
  */
 export class MomentumStrategy implements Strategy {
-  readonly name = 'momentum-v1';
+  readonly name = 'momentum-v2';
 
   constructor(private minConviction = 0.5) {}
 
@@ -49,6 +52,15 @@ export class MomentumStrategy implements Strategy {
 
     // A pool minutes old that already ran hard is the classic post-graduation pump-and-dump.
     if (ageMin < 30 && m.priceChangeH1Pct > 60) { s -= 0.35; why.push(`fresh pump (${Math.round(ageMin)} min old, +${Math.round(m.priceChangeH1Pct)}%)`); }
+
+    // Entry timing: a pullback inside an uptrend is a better price than the top of a 5-minute candle.
+    if (m.priceChangeH1Pct > 10 && m.priceChangeM5Pct <= 0 && m.priceChangeM5Pct >= -12 && buyShare >= 0.45) { s += 0.05; why.push(`pullback in uptrend (m5 ${m.priceChangeM5Pct}%)`); }
+    if (m.priceChangeM5Pct > 30) { s -= 0.15; why.push(`chasing a 5-min spike (+${m.priceChangeM5Pct}%)`); }
+    // Survival: every hour a pool lives without a rug makes the next one safer. Only a tiebreaker for a token that
+    // is also trending up: on its own, an old flat token is not a trade (it goes nowhere and costs fees).
+    if (Number.isFinite(ageMin) && ageMin >= 120 && m.priceChangeH1Pct > 5 && buyShare >= 0.45) { s += 0.05; why.push(`survived ${ageMin >= 1440 ? `${Math.round(ageMin / 1440)}d` : `${Math.round(ageMin / 60)}h`}`); }
+    // Thin trading: too few trades for the price to mean anything, and nobody to sell to.
+    if (tx < 30) { s -= 0.15; why.push(`thin trading (${tx} trades in 1h)`); }
 
     return { conviction: Math.max(0, Math.min(1, s)), why: why.join(', ') || 'safety only' };
   }

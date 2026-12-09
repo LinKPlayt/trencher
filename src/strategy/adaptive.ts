@@ -2,6 +2,7 @@ import { featuresOf } from '../journal/journal.js';
 import { log } from '../logger.js';
 import type { ScreenResult } from '../safety/screener.js';
 import { KeyValue, type Sql } from '../store/sql.js';
+import { parsePath, simulate, type CostModel, type ExitParams } from './backtest.js';
 import { MomentumStrategy } from './momentum.js';
 import type { Decision, Strategy, StrategyContext } from './strategy.js';
 
@@ -84,6 +85,11 @@ export interface AdaptiveOpts {
   minSamples: number;
   /** Retrain at most this often. */
   retrainEveryMs?: number;
+  /**
+   * The bot's current exit rules and costs. When given, an outcome with a recorded price path is labelled by
+   * replaying those exits on it (a win = it would have made money after costs), instead of the rough isWin rule.
+   */
+  exits?: () => { params: ExitParams; cost: CostModel };
 }
 
 const MODEL_KEY = 'adaptive.model';
@@ -171,16 +177,22 @@ export class AdaptiveStrategy implements Strategy {
   }
 
   private loadSamples(): Sample[] {
-    const rows = this.sql.all<{ features: string; score: number; verdict: string; max_mult: number; min_mult: number; p60: number | null; rugged: number }>(
-      `SELECT s.features, s.score, o.verdict, o.max_mult, o.min_mult, o.p60, o.rugged
+    const rows = this.sql.all<{ features: string; score: number; verdict: string; max_mult: number; min_mult: number; p60: number | null; rugged: number; path: string | null }>(
+      `SELECT s.features, s.score, o.verdict, o.max_mult, o.min_mult, o.p60, o.rugged, o.path
        FROM outcomes o JOIN screenings s ON s.mint = o.mint AND s.at = o.first_at
        WHERE o.done = 1 ORDER BY o.first_at DESC LIMIT ?`, MAX_SAMPLES);
+    const exits = this.o.exits?.();
+    const label = (r: (typeof rows)[number]) => {
+      const path = exits ? parsePath(r.path) : undefined;
+      if (exits && path && path[0]![0] === 0 && path.length >= 2) return simulate(path, exits.params, exits.cost).ret > 0;
+      return isWin(r);
+    };
     return rows.reverse().map((r) => {
       let f: Raw = {};
       try { f = JSON.parse(r.features) as Raw; } catch { /* keep empty */ }
       const pass = r.verdict === 'pass';
       // Tokens that passed every filter are what the strategy will actually judge: weight them up.
-      return { x: FEATURES.map((ft) => ft.get(f, r.score)), y: isWin(r) ? 1 : 0, w: pass ? 3 : 1, pass };
+      return { x: FEATURES.map((ft) => ft.get(f, r.score)), y: label(r) ? 1 : 0, w: pass ? 3 : 1, pass };
     });
   }
 

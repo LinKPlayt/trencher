@@ -2,6 +2,7 @@ import { Alerter } from './alerts.js';
 import type { Config } from './config.js';
 import { Controls } from './control/controls.js';
 import { Overrides } from './control/overrides.js';
+import { costOf, exitParamsOf, runLab, type StrategyLab } from './journal/lab.js';
 import { SolPrice } from './data/solPrice.js';
 import { History } from './journal/history.js';
 import { DailyRecap } from './journal/recap.js';
@@ -52,6 +53,8 @@ export interface App {
   setStrategy(kind: string): Strategy;
   /** Runs every safety filter on any token, on demand (the app's "Check a token"). Nothing is bought or journaled. */
   checkToken(mint: string): Promise<TokenCheck>;
+  /** Replays the exit rules on recent tracked tokens and suggests better ones (cached until settings change). */
+  lab(): StrategyLab;
 }
 
 export interface TokenCheck extends ScreenResult {
@@ -114,7 +117,10 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   }
 
   const momentum: Strategy = new MomentumStrategy();
-  const adaptive = new AdaptiveStrategy(sql, { minSamples: config.strategy.adaptiveMinSamples });
+  const adaptive = new AdaptiveStrategy(sql, {
+    minSamples: config.strategy.adaptiveMinSamples,
+    exits: () => ({ params: exitParamsOf(config), cost: costOf(config) }),
+  });
   const kv = new KeyValue(sql);
   // A saved choice wins over the deployed STRATEGY ("ai" from older versions means rules now).
   const choice = kv.get<string>('strategy.choice') ?? config.strategy.kind;
@@ -150,6 +156,8 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   });
   const checks = new Map<string, TokenCheck>();
   const CHECK_CACHE_MS = 60_000;
+  let labCache: { key: string; report: StrategyLab } | undefined;
+  const LAB_CACHE_MS = 15 * 60_000;
   const app: App = {
     config, sql, jup, executor, live, portfolio, controls, risk, strategy, journal, discovery, engine, alerter, history, solPrice, regime, overrides, push, recap,
     strategies: { momentum, adaptive },
@@ -179,6 +187,12 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       if (checks.size > 50) checks.clear();
       if (r.stoppedAt !== 'error') checks.set(mint, res); // a failed check (timeout, API down) can be retried at once
       return res;
+    },
+    lab() {
+      const key = JSON.stringify([exitParamsOf(config), config.safety.minTokenAgeMinutes, config.risk.positionSizeSol]);
+      if (labCache && labCache.key === key && Date.now() - labCache.report.at < LAB_CACHE_MS) return labCache.report;
+      labCache = { key, report: runLab(sql, config) };
+      return labCache.report;
     },
   };
   return app;

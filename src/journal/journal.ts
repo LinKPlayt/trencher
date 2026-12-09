@@ -1,5 +1,6 @@
 import { bestMarket, getPairsBatch, type DsPair } from '../data/dexscreener.js';
 import { log } from '../logger.js';
+import { appendPath } from '../strategy/backtest.js';
 import type { ScreenResult } from '../safety/screener.js';
 import type { Sql } from '../store/sql.js';
 import type { RiskData, TokenSnapshot } from '../types.js';
@@ -44,7 +45,7 @@ export interface DecisionRecord {
 
 interface OutcomeRow {
   mint: string; first_at: number; price0: number; liq0: number | null; p15: number | null; p60: number | null; p240: number | null;
-  max_mult: number; min_mult: number; rugged: number; verdict: string; misses?: number;
+  max_mult: number; min_mult: number; rugged: number; verdict: string; misses?: number; path?: string | null;
 }
 
 /** Compact, model-friendly features of a screened token (stored with each screening). */
@@ -88,11 +89,11 @@ export class Journal {
     const existing = this.sql.get<{ verdict: string }>('SELECT verdict FROM outcomes WHERE mint = ?', s.mint);
     // First sighting starts tracking; a later PASS restarts it from the price we could actually have bought at.
     if (existing && !(existing.verdict === 'reject' && verdict === 'pass')) return;
-    this.sql.run(`INSERT INTO outcomes (mint, symbol, first_at, verdict, stage, reasons, price0, liq0, max_mult, min_mult, last_price, last_liq, rugged, next_at, done)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, 0, ?, 0)
+    this.sql.run(`INSERT INTO outcomes (mint, symbol, first_at, verdict, stage, reasons, price0, liq0, max_mult, min_mult, last_price, last_liq, rugged, next_at, done, path)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, 0, ?, 0, '[[0,1]]')
       ON CONFLICT(mint) DO UPDATE SET first_at = excluded.first_at, verdict = excluded.verdict, stage = excluded.stage, reasons = excluded.reasons,
         price0 = excluded.price0, liq0 = excluded.liq0, p15 = NULL, p60 = NULL, p240 = NULL, max_mult = 1, min_mult = 1,
-        last_price = excluded.last_price, last_liq = excluded.last_liq, rugged = 0, next_at = excluded.next_at, done = 0`,
+        last_price = excluded.last_price, last_liq = excluded.last_liq, rugged = 0, next_at = excluded.next_at, done = 0, misses = 0, path = excluded.path`,
       s.mint, s.symbol, now, verdict, r.stoppedAt ?? null, hard.join(','), m.priceUsd, m.liquidityUsd, m.priceUsd, m.liquidityUsd, now + sampleEvery(verdict, 0) * MIN);
   }
 
@@ -130,9 +131,11 @@ export class Journal {
     // Next sample: the sooner of the next checkpoint and the regular interval.
     const nextCp = CHECKPOINTS_MIN.find((cp) => cp > ageMin);
     const nextAt = Math.min(now + sampleEvery(o.verdict, ageMin) * MIN, nextCp !== undefined ? o.first_at + nextCp * MIN + 30_000 : Infinity);
-    this.sql.run(`UPDATE outcomes SET p15 = ?, p60 = ?, p240 = ?, max_mult = ?, min_mult = ?, last_price = ?, last_liq = ?, rugged = ?, next_at = ?, done = ?, misses = 0 WHERE mint = ?`,
+    // A pulled pool is worth nothing to a holder, whatever the last trade printed.
+    const path = appendPath(o.path, ageMin, poolGone ? 0 : mult);
+    this.sql.run(`UPDATE outcomes SET p15 = ?, p60 = ?, p240 = ?, max_mult = ?, min_mult = ?, last_price = ?, last_liq = ?, rugged = ?, next_at = ?, done = ?, misses = 0, path = ? WHERE mint = ?`,
       p15, p60, p240, Math.max(o.max_mult, mult), Math.min(o.min_mult, mult), price ?? null, liquidity ?? null,
-      rugged ? 1 : 0, Math.round(nextAt), done ? 1 : 0, mint);
+      rugged ? 1 : 0, Math.round(nextAt), done ? 1 : 0, path, mint);
   }
 
   /** Keeps the journal to the last 30 days (screenings carry a features blob; nothing older is used for learning). */

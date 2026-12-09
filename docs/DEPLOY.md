@@ -148,7 +148,7 @@ npx wrangler tail
 
 ## Changing settings
 
-**From the app:** Settings → Risk settings lets you change position size, max open positions, max exposure, daily loss limit, entries per day, stop loss, trailing stop, max hold and the liquidity-drop exit. Each value has safe bounds (for example, stop loss 5–60%). Changes apply on the next tick and survive restarts and redeploys. **Reset** returns to the deployed values. These overrides take precedence over `wrangler.toml`, and live-mode hard caps still apply.
+**From the app:** Settings → Risk settings lets you change position size, max open positions, max exposure, daily loss limit, entries per day, stop loss, the take-profit ladder (two levels), trailing stop, max hold, the stale exit, the liquidity-drop exit and the minimum token age. Insights → Strategy lab can fill in the exit settings for you from its backtest (Apply). Each value has safe bounds (for example, stop loss 5–60%). Changes apply on the next tick and survive restarts and redeploys. **Reset** returns to the deployed values. These overrides take precedence over `wrangler.toml`, and live-mode hard caps still apply.
 
 **Everything else:** non-secret settings are in `[vars]` in `wrangler.toml`. Every variable in `.env.node.example` works there, as a quoted string. Edit them and push to `main` (option A), or run `npm run cf:deploy` again. The Durable Object restarts with the new config, and its data is kept.
 
@@ -172,6 +172,7 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | GET | `/api/positions` | open positions |
 | GET | `/api/trades?limit=` | closed trades |
 | GET | `/api/report?days=` | performance, shadow outcomes, filter quality, go-live checklist |
+| GET | `/api/lab` | Strategy lab: exit rules replayed on recorded price paths, suggested settings, results by token age |
 | GET | `/api/decisions?limit=`, `/api/screenings?limit=` | journal rows; screenings include `reason`, the hard failures in words |
 | GET / POST | `/api/strategy` | the active decision maker and the self-learning model's status; `{"kind":"adaptive"}` or `{"kind":"momentum"}` to switch (remembered across restarts) |
 | GET | `/api/trades.csv` | every closed trade as CSV (UTC times, SOL amounts); the app's Insights → Export CSV opens the share sheet |

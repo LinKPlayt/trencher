@@ -56,7 +56,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 
 ```
  discover ─────► watchlist ──► screen (staged) ──► strategy ──► risk gate ──► on-chain ──► executor ──► positions
- PumpPortal WS    schedules     market + launch →   momentum-v1   kill/pause,   pre-buy      paper (quotes   exits: stop,
+ PumpPortal WS    schedules     market + launch →   momentum-v2   kill/pause,   pre-buy      paper (quotes   exits: stop,
  RPC log decode   re-checks     RugCheck →          or adaptive   loss limits,  mint check   + slippage)     TP ladder,
  DexScreener      w/ backoff    bundles/funding →   (learns)      sizing                     / live (Jupiter break-even,
  rug feed                       Jupiter round-trip                                           swap, signed)   trailing, LP pull
@@ -66,7 +66,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 
 1. **Discovery** happens in real time: pump.fun launches and graduations (PumpPortal, and on-chain log decoding on Node), DexScreener listings, and RugCheck's live rug feed. See [docs/DISCOVERY.md](docs/DISCOVERY.md).
 2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck plus an independent GoPlus security check, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
-3. **Strategy:** `momentum-v1` (rules) or `adaptive-v1` (a small model trained on what screened tokens did afterwards, with a written reason per decision) chooses among filter survivors only. Neither can override a failed filter.
+3. **Strategy:** `momentum-v2` (rules) or `adaptive-v1` (a small model trained on what screened tokens did afterwards, with a written reason per decision) chooses among filter survivors only. Neither can override a failed filter.
 4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch.
 5. **On-chain pre-buy check:** reads the mint account directly from the chain right before the swap.
 6. **Executor:**
@@ -91,7 +91,7 @@ src/
   discovery/             real-time sources, dedupe hub, watchlist, creator registry, rug feed
   bundles/               early-trade tracker + block reconstruction, sniper registry, funding analysis
   safety/                filters (pure functions), staged screener, on-chain mint check
-  strategy/              Strategy interface, momentum-v1, adaptive-v1 (self-learning)
+  strategy/              Strategy interface, momentum-v2, adaptive-v1 (self-learning)
   risk/                  RiskManager (gate, sizing, exit rules), market regime
   execution/             paper executor, live executor, signer, transaction parsing
   portfolio/             positions and fills in SQL

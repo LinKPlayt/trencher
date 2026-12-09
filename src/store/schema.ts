@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -216,5 +216,10 @@ export const MIGRATIONS: Record<number, string> = {
   8: `
     -- Samples in a row where DexScreener returned no pair for the token. One miss is usually the API, not a rug.
     ALTER TABLE outcomes ADD COLUMN misses INTEGER NOT NULL DEFAULT 0;
+  `,
+  9: `
+    -- Price path since screening, as JSON [[minutes, price/price0], ...]: the exit-rule backtester replays it.
+    -- Written in the same UPDATE as every sample, so it costs no extra rows.
+    ALTER TABLE outcomes ADD COLUMN path TEXT;
   `,
 };

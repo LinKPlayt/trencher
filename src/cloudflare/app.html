@@ -353,6 +353,9 @@
     <section id="tab-insights" class="tab" hidden>
       <div class="card"><h2>Go-live checklist <span id="readyPill" class="right"></span></h2><div id="checklist"></div>
         <p class="muted" style="font-size: 13px; margin: 10px 0 0">From the last 30 days. Don't fund a live wallet until every row passes, then start small.</p></div>
+      <div class="card" id="labCard"><h2>Strategy lab</h2>
+        <p class="muted" style="font-size: 13px; margin: -4px 0 8px">Your exit rules replayed on every recent token that passed the filters, with paper costs. It tunes on older tokens and only suggests a change that also wins on the newest ones.</p>
+        <div id="lab"><div class="skeleton" style="height: 120px"></div></div></div>
       <div class="card"><h2>Performance · 30 days <span class="right"><button class="btn" id="exportCsv" style="min-height: 30px; padding: 0 10px; font-size: 13px">Export CSV</button></span></h2><div id="perf"></div></div>
       <div class="card"><h2>Exits by reason</h2><div id="exits"></div></div>
       <div class="card"><h2>Shadow outcomes</h2><p class="muted" style="font-size: 13px; margin: -4px 0 8px">What every screened token did afterwards, traded or not.</p><div id="shadow"></div></div>
@@ -524,6 +527,7 @@
     window.scrollTo(0, 0);
     if (name === 'settings') { loadSettings(); renderPush(); loadRecap(); loadStrategy(); }
     if (name === 'activity') renderActivity();
+    if (name === 'insights') loadLab();
   }
   document.querySelectorAll('.tabbar button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('readyCard').addEventListener('click', () => showTab('insights'));
@@ -1095,6 +1099,62 @@
   });
 
   // ---------- settings ----------
+  // ---------- strategy lab ----------
+  let labData = null;
+  async function loadLab() {
+    try { labData = await api('/lab'); renderLab(); } catch (e) { $('lab').replaceChildren(el('div', { class: 'empty' }, e.message)); }
+  }
+  function renderLab() {
+    const L = labData; if (!L) return;
+    const ret = (x) => signed(x * 100, 1, '%');
+    const row = (k, a, b, cls) => el('tr', null, el('td', null, k), el('td', { class: 'r ' + (cls || '') }, a), b === undefined ? null : el('td', { class: 'r' }, b));
+    const statRows = (s, t) => [
+      row('Per trade', ret(s.avgRet), t ? ret(t.avgRet) : undefined, tone(s.avgRet)),
+      row('Win rate', Math.round(s.winRate * 100) + '%', t ? Math.round(t.winRate * 100) + '%' : undefined),
+      row('Worst trade', ret(s.worst), t ? ret(t.worst) : undefined),
+    ];
+    const parts = [];
+    const cur = L.current, sug = L.suggested;
+    if (!L.samples) {
+      parts.push(el('div', { class: 'empty' }, 'No tracked price paths yet. Every token that passes the filters is followed for 4 hours; results show up here as they finish.'));
+    } else if (sug) {
+      parts.push(el('div', { class: 'why good', style: 'margin-bottom: 10px' }, L.verdict));
+      parts.push(el('table', { class: 'tbl' },
+        el('thead', null, el('tr', null, el('th', null, 'Newest ' + sug.test.n + ' tokens'), el('th', { class: 'r' }, 'Suggested'), el('th', { class: 'r' }, 'Yours'))),
+        el('tbody', null, ...statRows(sug.test, cur.test))));
+      parts.push(el('table', { class: 'tbl', style: 'margin-top: 10px' },
+        el('thead', null, el('tr', null, el('th', null, 'Change'), el('th', { class: 'r' }, 'From'), el('th', { class: 'r' }, 'To'))),
+        el('tbody', null, ...sug.changes.map((c) => {
+          const show = (v) => (v === 0 && /0 = off/.test(c.label) ? 'off' : String(v));
+          return el('tr', null, el('td', null, c.label.replace(' (0 = off)', '').replace(', 0 = off', '')), el('td', { class: 'r muted' }, show(c.from)), el('td', { class: 'r' }, el('b', null, show(c.to))));
+        }))));
+      const apply = el('button', { class: 'btn primary block', style: 'margin-top: 12px' }, 'Apply suggested settings');
+      apply.addEventListener('click', async () => {
+        if (!(await confirmSheet('Apply the lab\'s exit settings?', 'They change how open and future positions are sold. You can undo this in Settings (Reset to defaults or edit each one).', 'Apply'))) return;
+        try {
+          await post('/settings', { changes: Object.fromEntries(sug.changes.map((c) => [c.key, c.to])) });
+          toast('Lab settings applied'); settingsList = null; loadLab();
+        } catch (e) { toast(e.message); }
+      });
+      parts.push(apply);
+    } else {
+      parts.push(el('div', { class: 'why', style: 'margin-bottom: 10px' }, L.verdict));
+      parts.push(el('table', { class: 'tbl' },
+        el('thead', null, el('tr', null, el('th', null, 'Your exits on ' + cur.all.n + ' tokens'), el('th', { class: 'r' }, ''))),
+        el('tbody', null, ...statRows(cur.all))));
+    }
+    if (L.byAge && L.byAge.length) {
+      parts.push(el('h3', { style: 'font-size: 14px; margin: 16px 0 4px' }, 'By token age when screened'));
+      parts.push(el('table', { class: 'tbl' },
+        el('thead', null, el('tr', null, el('th', null, 'Age'), el('th', { class: 'r' }, 'Tokens'), el('th', { class: 'r' }, 'Rugged'), el('th', { class: 'r' }, 'Per trade'))),
+        el('tbody', null, ...L.byAge.map((b) => el('tr', null, el('td', null, b.label), el('td', { class: 'r' }, String(b.n)),
+          el('td', { class: 'r' }, Math.round((b.rugged / b.n) * 100) + '%'), el('td', { class: 'r ' + tone(b.stats.avgRet) }, ret(b.stats.avgRet)))))));
+      parts.push(el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 6px' }, 'The bot only buys tokens at least ' + L.minTokenAgeMinutes + ' min old (Settings › Minimum token age).'));
+    }
+    parts.push(el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 8px' }, 'Prices are sampled every 3-15 minutes, so the lab misses moves in between. Past results do not guarantee future ones.'));
+    $('lab').replaceChildren(...parts);
+  }
+
   async function loadSettings() {
     try { settingsList = await api('/settings'); settingsDraft = null; renderSettings(); } catch (e) { $('settings').replaceChildren(el('div', { class: 'empty' }, e.message)); }
     renderControls(); renderAbout();

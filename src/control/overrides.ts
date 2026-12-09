@@ -36,7 +36,35 @@ export const SETTINGS: SettingSpec[] = [
     get: (c) => c.risk.maxHoldMinutes, set: (c, v) => { c.risk.maxHoldMinutes = v; } },
   { key: 'liquidityDropExitPct', label: 'Liquidity-pull exit', help: 'Exit when pool liquidity falls this much since entry (0 = off).', unit: '%', min: 0, max: 90, step: 5,
     get: (c) => c.risk.liquidityDropExitPct, set: (c, v) => { c.risk.liquidityDropExitPct = v; } },
+  { key: 'tp1GainPct', label: 'First take-profit at', help: 'Gain at which the first part of a position is sold.', unit: '%', min: 10, max: 1000, step: 5,
+    get: (c) => c.risk.takeProfitLevels[0]?.gainPct ?? 0,
+    set: (c, v) => {
+      if (!(v > 0)) { c.risk.takeProfitLevels = []; return; }
+      c.risk.takeProfitLevels[0] = { gainPct: v, sellFraction: c.risk.takeProfitLevels[0]?.sellFraction ?? 0.5 };
+    } },
+  { key: 'tp1SellPct', label: 'First take-profit sells', help: 'Share of the position sold at the first take-profit (100 = all of it).', unit: '%', min: 10, max: 100, step: 5,
+    get: (c) => Math.round((c.risk.takeProfitLevels[0]?.sellFraction ?? 0.5) * 100),
+    set: (c, v) => { const l = c.risk.takeProfitLevels[0]; if (l) l.sellFraction = v / 100; } },
+  { key: 'tp2GainPct', label: 'Second take-profit at', help: 'Gain for the second sale (0 = no second level). Must be above the first.', unit: '%', min: 0, max: 2000, step: 10,
+    get: (c) => c.risk.takeProfitLevels[1]?.gainPct ?? 0,
+    set: (c, v) => {
+      if (!(v > 0)) { c.risk.takeProfitLevels = c.risk.takeProfitLevels.slice(0, 1); return; }
+      c.risk.takeProfitLevels[1] = { gainPct: v, sellFraction: c.risk.takeProfitLevels[1]?.sellFraction ?? 1 };
+    } },
+  { key: 'tp2SellPct', label: 'Second take-profit sells', help: 'Share of what is left that the second take-profit sells.', unit: '%', min: 10, max: 100, step: 5,
+    get: (c) => Math.round((c.risk.takeProfitLevels[1]?.sellFraction ?? 1) * 100),
+    set: (c, v) => { const l = c.risk.takeProfitLevels[1]; if (l) l.sellFraction = v / 100; } },
+  { key: 'staleAfterMinutes', label: 'Stale exit after', help: 'Sell a position that has barely moved after this long (0 = off).', unit: 'min', min: 0, max: 600, step: 5, integer: true,
+    get: (c) => c.risk.staleAfterMinutes, set: (c, v) => { c.risk.staleAfterMinutes = v; } },
+  { key: 'minTokenAgeMinutes', label: 'Minimum token age', help: 'Only buy tokens whose pool has existed this long. Most rugs happen in the first 1-2 hours.', unit: 'min', min: 0, max: 1440, step: 5, integer: true,
+    get: (c) => c.safety.minTokenAgeMinutes, set: (c, v) => { c.safety.minTokenAgeMinutes = v; } },
 ];
+
+/** Keeps the take-profit ladder valid after settings change: level 2 above level 1, nothing after a 100% sale. */
+function normaliseLadder(c: Config) {
+  const l = c.risk.takeProfitLevels;
+  if (l[0] && l[1] && (l[0].sellFraction >= 1 || l[1].gainPct <= l[0].gainPct)) c.risk.takeProfitLevels = l.slice(0, 1);
+}
 
 const KV_KEY = 'settings.overrides';
 
@@ -58,6 +86,7 @@ export class Overrides {
 
   private apply(values: Record<string, number>) {
     for (const s of SETTINGS) s.set(this.config, values[s.key] ?? this.defaults[s.key]!);
+    normaliseLadder(this.config);
   }
 
   /** Current values, defaults and bounds, for the settings screen. */
@@ -81,6 +110,10 @@ export class Overrides {
     const exposure = next.maxExposureSol ?? this.defaults.maxExposureSol!;
     const size = next.positionSizeSol ?? this.defaults.positionSizeSol!;
     if (exposure < size * 0.5) throw new Error('Max exposure must allow at least one minimum-size position');
+    const eff = (k: string) => next[k] ?? this.defaults[k]!;
+    if (eff('tp2GainPct') > 0 && eff('tp1SellPct') < 100 && eff('tp2GainPct') <= eff('tp1GainPct')) {
+      throw new Error('Second take-profit must be above the first (or 0 to turn it off)');
+    }
     this.kv.set(KV_KEY, next);
     this.apply(next);
     return this.list();
