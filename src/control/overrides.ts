@@ -5,7 +5,7 @@ import { KeyValue, type Sql } from '../store/sql.js';
 export interface SettingSpec {
   key: string;
   /** Section on the settings screen. */
-  group: 'Size and limits' | 'Exits' | 'Entries';
+  group: 'Size and limits' | 'Exits' | 'Entries' | 'Graduation play';
   label: string;
   help: string;
   unit: string;
@@ -60,6 +60,16 @@ export const SETTINGS: SettingSpec[] = [
     get: (c) => c.risk.liquidityDropExitPct, set: (c, v) => { c.risk.liquidityDropExitPct = v; } },
   { key: 'minTokenAgeMinutes', group: 'Entries', label: 'Minimum token age', help: 'Only buy tokens whose pool has existed this long. Most rugs happen in the first 1-2 hours.', unit: 'min', min: 0, max: 1440, step: 5, integer: true,
     get: (c) => c.safety.minTokenAgeMinutes, set: (c, v) => { c.safety.minTokenAgeMinutes = v; } },
+  { key: 'gradEntryPct', group: 'Graduation play', label: 'Buy when the curve passes', help: 'Share of the bonding curve sold at which the play buys. Tested at 90: lower buys more tokens that never graduate.', unit: '%', min: 80, max: 97, step: 1,
+    get: (c) => c.graduation.entryPct, set: (c, v) => { c.graduation.entryPct = v; } },
+  { key: 'gradPositionSol', group: 'Graduation play', label: 'Play size', help: 'SOL per graduation play (fixed, not scaled by conviction).', unit: 'SOL', min: 0.01, max: 1, step: 0.01,
+    get: (c) => c.graduation.positionSol, set: (c, v) => { c.graduation.positionSol = v; } },
+  { key: 'gradMaxOpen', group: 'Graduation play', label: 'Plays open at once', help: 'Separate from the main strategy\'s positions.', unit: '', min: 1, max: 10, step: 1, integer: true,
+    get: (c) => c.graduation.maxOpen, set: (c, v) => { c.graduation.maxOpen = v; } },
+  { key: 'gradStopPct', group: 'Graduation play', label: 'Curve stop', help: 'Sell a play whose price falls this far below entry before it graduates.', unit: '%', min: 10, max: 50, step: 1,
+    get: (c) => c.graduation.stopPct, set: (c, v) => { c.graduation.stopPct = v; } },
+  { key: 'gradMaxMinutes', group: 'Graduation play', label: 'Give up after', help: 'Sell a play that has not graduated after this long.', unit: 'min', min: 10, max: 240, step: 5, integer: true,
+    get: (c) => c.graduation.maxMinutes, set: (c, v) => { c.graduation.maxMinutes = v; } },
 ];
 
 /** Keeps the take-profit ladder valid after settings change: level 2 above level 1, nothing after a 100% sale. */

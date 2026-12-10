@@ -401,6 +401,14 @@
         <div id="stratLearn"></div>
       </div>
       <div class="card">
+        <h2>Graduation play <span id="gradState" class="right"></span></h2>
+        <div class="recap" style="margin-top: 0; padding-top: 0; border-top: 0">
+          <div class="grow muted" style="font-size: 14px" id="gradText"></div>
+          <label class="switch"><input type="checkbox" id="gradOn" aria-label="Graduation play"><span></span></label>
+        </div>
+        <div id="gradFacts"></div>
+      </div>
+      <div class="card">
         <h2>Trading settings <span class="right"><button class="btn" id="resetSettings" style="min-height: 30px; padding: 0 10px; font-size: 13px">Defaults</button></span></h2>
         <div id="settings"></div>
       </div>
@@ -606,7 +614,7 @@
     $('posCount').hidden = n === 0; $('posCount').textContent = String(n);
     renderHome(); renderPositions(); renderInsights();
     if (!$('tab-activity').hidden) renderActivity();
-    if (!$('tab-settings').hidden) { renderControls(); renderAbout(); }
+    if (!$('tab-settings').hidden) { renderControls(); renderAbout(); renderGrad(); }
   }
 
   function renderHome() {
@@ -656,7 +664,7 @@
       $('homePosTotal').textContent = cost > 0 ? signed(((val - cost) / cost) * 100, 1, '%') : '';
       $('homePosList').replaceChildren(...ps.map((p) => el('div', { class: 'item tap', role: 'button', tabindex: '0', onclick: () => openToken(p.mint, { symbol: p.symbol, imageUrl: p.state.imageUrl }) },
         avatar(p.symbol, p.state.imageUrl),
-        el('div', { class: 'main' }, el('div', { class: 't' }, p.symbol), el('div', { class: 'sub' }, 'held ' + ago(p.openedAt) + ' · peak ' + signed((p.peakMultiple - 1) * 100, 0, '%'))),
+        el('div', { class: 'main' }, el('div', { class: 't' }, p.symbol), el('div', { class: 'sub' }, (isPlay(p) ? playNote(p) + ' · ' : '') + 'held ' + ago(p.openedAt) + ' · peak ' + signed((p.peakMultiple - 1) * 100, 0, '%'))),
         el('div', { class: 'end' }, el('div', { class: 't num ' + tone(p.lastMultiple - 1) }, signed((p.lastMultiple - 1) * 100, 1, '%')), el('div', { class: 'sub num' }, fmt(p.lastValueSol, 4) + ' SOL')))));
     }
 
@@ -780,19 +788,21 @@
       const marks = p.marks || [];
       return el('div', { class: 'card pos' },
         el('div', { class: 'head tap', role: 'button', tabindex: '0', 'aria-label': 'Details for ' + p.symbol, onclick: () => openToken(p.mint, { symbol: p.symbol, imageUrl: p.state.imageUrl }) }, avatar(p.symbol, p.state.imageUrl),
-          el('div', { class: 'main' }, el('div', { class: 'sym' }, p.symbol), el('div', { class: 'muted', style: 'font-size: 13px' }, 'held ' + ago(p.openedAt) + (p.state.breakeven ? ' · stop at entry' : ''))),
+          el('div', { class: 'main' }, el('div', { class: 'sym' }, p.symbol), el('div', { class: 'muted', style: 'font-size: 13px' }, (isPlay(p) ? playNote(p) + ' · ' : '') + 'held ' + ago(p.openedAt) + (p.state.breakeven ? ' · stop at entry' : ''))),
           el('div', { class: 'val' }, el('div', { class: 't num' }, fmt(p.lastValueSol, 4), el('span', { class: 'muted', style: 'font-size: 13px; font-weight: 600' }, ' SOL')), el('div', { class: 'num ' + tone(move), style: 'font-weight: 600; font-size: 14px' }, signed(move, 1, '%')))),
         el('div', { class: 'spark' }, marks.length > 1 ? sparkline(marks, 1) : el('div', { class: 'muted', style: 'font-size: 12px; padding: 14px 0' }, 'Price path appears after a minute or two.')),
         el('div', { class: 'facts' },
           el('div', null, 'Cost', el('b', null, fmt(basisOf(p), 3))),
           el('div', null, 'Peak', el('b', { class: tone(p.peakMultiple - 1) }, signed((p.peakMultiple - 1) * 100, 0, '%'))),
-          el('div', null, 'Take-profits', el('b', null, String(p.state.tpFilled))),
+          isPlay(p) ? el('div', null, 'Curve at buy', el('b', null, isNum(p.state.entryCurvePct) ? p.state.entryCurvePct.toFixed(1) + '%' : '–')) : el('div', null, 'Take-profits', el('b', null, String(p.state.tpFilled))),
           el('div', null, 'Liquidity', el('b', null, compactUsd(p.state.lastLiquidityUsd)))),
         el('div', { class: 'actions' },
           el('a', { class: 'btn', href: 'https://dexscreener.com/solana/' + encodeURIComponent(p.mint), target: '_blank', rel: 'noopener noreferrer', style: 'flex: 1' }, 'Chart'),
           el('button', { class: 'btn danger', style: 'flex: 1', onclick: () => sell(p) }, 'Sell all')));
     }));
   }
+  const isPlay = (p) => p.strategy === 'graduation-play';
+  const playNote = (p) => p.state.graduatedAt ? 'graduation play · graduated ' + ago(p.state.graduatedAt) + ' ago' : 'graduation play · on the curve';
   const basisOf = (p) => p.costSol * Number(BigInt(p.tokensHeld) * 1000000n / (BigInt(p.tokensBought) || 1n)) / 1e6;
   async function sell(p) {
     if (!(await confirmSheet('Sell all ' + p.symbol + '?', 'Sells the whole position now at the market price (' + fmt(p.lastValueSol, 4) + ' SOL at the last mark).', 'Sell all', true))) return;
@@ -1050,7 +1060,12 @@
       kv('Average / median', signed(t.avgPnlPct, 1, '%') + ' / ' + signed(t.medianPnlPct, 1, '%')),
       kv('Best / worst', signed(t.bestPct, 1, '%') + ' / ' + signed(t.worstPct, 1, '%')),
       kv('Max drawdown', fmt(t.maxDrawdownSol, 4) + ' SOL'), kv('Without best trade', signed(t.pnlExBestSol, 4, ' SOL'), tone(t.pnlExBestSol)),
-      kv('Average hold', t.avgHoldMinutes + ' min'))));
+      kv('Average hold', t.avgHoldMinutes + ' min'))),
+      (r.byStrategy || []).length > 1 ? el('table', { class: 'tbl', style: 'margin-top: 12px' },
+        el('thead', null, el('tr', null, el('th', null, 'Strategy'), el('th', { class: 'r' }, 'Trades'), el('th', { class: 'r' }, 'Won'), el('th', { class: 'r' }, 'Avg'), el('th', { class: 'r' }, 'SOL'))),
+        el('tbody', null, ...r.byStrategy.map((x) => el('tr', null, el('td', null, x.strategy.replace(/-/g, ' ')), el('td', { class: 'r' }, String(x.closed)),
+          el('td', { class: 'r' }, Math.round((100 * x.wins) / x.closed) + '%'), el('td', { class: 'r ' + tone(x.avgPnlPct) }, signed(x.avgPnlPct, 1, '%')),
+          el('td', { class: 'r ' + tone(x.pnlSol) }, signed(x.pnlSol, 3)))))) : '');
     const maxN = Math.max(1, ...t.byExitReason.map((x) => x.n));
     $('exits').replaceChildren(t.byExitReason.length ? el('table', { class: 'tbl' }, el('tbody', null, ...t.byExitReason.map((x) => el('tr', null,
       el('td', { style: 'width: 42%' }, x.reason), el('td', { style: 'width: 30%' }, el('div', { class: 'hbar', style: 'width: ' + (x.n / maxN) * 100 + '%' })),
@@ -1181,7 +1196,7 @@
 
   async function loadSettings() {
     try { settingsList = await api('/settings'); settingsDraft = null; renderSettings(); } catch (e) { $('settings').replaceChildren(el('div', { class: 'empty' }, e.message)); }
-    renderControls(); renderAbout();
+    renderControls(); renderAbout(); renderGrad();
   }
   function renderSettings() {
     if (!settingsList) return;
@@ -1324,6 +1339,31 @@
     try { strat = await post('/strategy', { kind: b.dataset.kind }); renderStrategy(); toast(strat.kind === 'adaptive' ? (strat.adaptive.ready ? 'Self-learning is deciding now' : 'Self-learning will take over once it is ready') : 'Rules are deciding now'); refresh(); }
     catch (e) { toast(e.message); }
   }));
+
+  // ---------- graduation play ----------
+  function renderGrad() {
+    const g = data && data.graduation;
+    if (!g) return;
+    $('gradOn').checked = !!g.enabled;
+    $('gradState').textContent = !g.enabled ? 'off' : g.lastError ? 'scan failing' : g.scanning ? 'watching' : 'starting';
+    $('gradState').className = 'right ' + (!g.enabled ? '' : g.lastError ? 'bad' : 'good');
+    $('gradText').textContent = 'Buys pump.fun tokens the moment their bonding curve passes ' + g.entryPct + '% sold, sells ' + g.exitDelaySeconds
+      + ' s after they graduate (stop ' + MINUS + g.stopPct + '%, gives up after ' + g.maxMinutes + ' min). Runs next to the main strategy with its own '
+      + g.maxOpen + ' slots of ' + g.positionSol + ' SOL. Backtested on fresh launches it held up at realistic costs, but its profit comes from a minority of big winners: judge it on paper first.';
+    const t = g.trades;
+    const kids = [el('div', { class: 'facts' },
+      el('div', {}, el('b', {}, String(g.signals24h.bought) + ' / ' + String(g.signals24h.bought + g.signals24h.skipped)), 'bought / signals 24h'),
+      el('div', {}, el('b', {}, String(t.closed)), 'plays closed'),
+      el('div', {}, el('b', { class: t.closed ? (t.pnlSol >= 0 ? 'good' : 'bad') : '' }, t.closed ? signed(t.pnlSol, 3) : '–'), 'SOL, 30 days'),
+      el('div', {}, el('b', {}, t.closed ? signed(t.avgPnlPct, 1, '%') : '–'), 'avg per play'))];
+    if (g.lastError) kids.push(el('div', { class: 'sub', style: 'margin-top: 8px' }, 'Last scan failed: ' + g.lastError));
+    $('gradFacts').replaceChildren(...kids);
+  }
+  $('gradOn').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    try { const g = await post('/graduation', { enabled: on }); if (data) data.graduation = g; renderGrad(); toast(on ? 'Graduation play on' : 'Graduation play off (open plays keep their exits)'); }
+    catch (err) { toast(err.message); e.target.checked = !on; }
+  });
 
   // ---------- daily recap ----------
   // The server keeps the hour in UTC; the phone shows and picks it in local time.

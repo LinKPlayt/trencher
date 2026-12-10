@@ -3,7 +3,9 @@ import type { Config } from './config.js';
 import { Controls } from './control/controls.js';
 import { Overrides } from './control/overrides.js';
 import { costOf, exitParamsOf, runLab, type StrategyLab } from './journal/lab.js';
-import { paperProof, type PaperProof } from './journal/report.js';
+import { paperProof, strategyStats, type PaperProof, type TradeStats } from './journal/report.js';
+import { curveStatus, nearGraduation } from './data/jupGems.js';
+import { GRADUATION_STRATEGY, GraduationPlay } from './strategy/graduation.js';
 import { SolPrice } from './data/solPrice.js';
 import { History } from './journal/history.js';
 import { DailyRecap } from './journal/recap.js';
@@ -58,7 +60,17 @@ export interface App {
   lab(): StrategyLab;
   /** Has the paper record passed the trading checks? Live entries wait for it unless LIVE_REQUIRE_PAPER_PROOF=false. */
   paperProof(): PaperProof & { required: boolean };
+  graduation: GraduationPlay;
+  /** Turn the graduation play on or off from the app; remembered across restarts. Open plays keep their exits. */
+  setGraduation(enabled: boolean): GraduationInfo;
+  graduationInfo(): GraduationInfo;
 }
+
+export type GraduationInfo = ReturnType<GraduationPlay['info']> & {
+  trades: TradeStats;
+  /** Signals in the last 24 hours: bought, and seen but not bought (entries closed, slots full). */
+  signals24h: { bought: number; skipped: number };
+};
 
 export interface TokenCheck extends ScreenResult {
   at: number;
@@ -157,6 +169,12 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     const p = proofNow();
     return { ok: p.ok, reason: p.ok ? 'ok' : `${p.summary}. Keep paper trading, or set LIVE_REQUIRE_PAPER_PROOF=false at your own risk` };
   } : undefined);
+  // A saved on/off choice from the app wins over GRADUATION_PLAY. The config object is shared, so settings apply at once.
+  const gradSaved = kv.get<boolean>('graduation.enabled');
+  if (gradSaved !== undefined) config.graduation.enabled = gradSaved;
+  // What a fresh position is worth below its cost: pump.fun fees (~2.7% round trip) plus paper's extra haircut and tx fees.
+  const feeAllowance = 0.027 + (config.mode === 'paper' ? (2 * config.wallet.paperExtraSlippagePct) / 100 : 0) + 0.01;
+  const graduation = new GraduationPlay(Object.assign(config.graduation, { feeAllowance }), { near: (a, b) => nearGraduation(a, b), status: curveStatus });
   const engine = new Engine({
     cfg: config, jup, executor, portfolio, risk, strategy, controls, journal,
     hub: discovery.hub, bundles: discovery.bundles, earlyBlocks: discovery.earlyBlocks,
@@ -166,7 +184,8 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       ? async (mint) => (await checkMintOnChain(discovery.rpc, mint)).problems
       : undefined,
     alert: (level, text, mint) => alerter.send(level, text, undefined, mint ? `/?token=${encodeURIComponent(mint)}` : undefined),
-    history, solPrice, regime, recap, usage: opts.usage,
+    history, solPrice, regime, recap, usage: opts.usage, graduation,
+    maxTradeSol: live ? config.live.maxTradeSol : undefined,
   });
   const checks = new Map<string, TokenCheck>();
   const CHECK_CACHE_MS = 60_000;
@@ -204,6 +223,23 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
     },
     paperProof() {
       return { ...proofNow(), required: gated };
+    },
+    graduation,
+    setGraduation(enabled: boolean) {
+      kv.set('graduation.enabled', enabled);
+      config.graduation.enabled = enabled;
+      log.warn(`graduation play ${enabled ? 'on' : 'off'}`);
+      return app.graduationInfo();
+    },
+    graduationInfo() {
+      const now = Date.now();
+      const sig = sql.all<{ action: string; n: number }>('SELECT action, COUNT(*) AS n FROM decisions WHERE strategy = ? AND at >= ? GROUP BY action',
+        GRADUATION_STRATEGY, now - 86_400_000);
+      return {
+        ...graduation.info(now),
+        trades: strategyStats(sql, config.mode, GRADUATION_STRATEGY, now - 30 * 86_400_000),
+        signals24h: { bought: sig.find((x) => x.action === 'buy')?.n ?? 0, skipped: sig.find((x) => x.action === 'skip')?.n ?? 0 },
+      };
     },
     lab() {
       const key = JSON.stringify([exitParamsOf(config), config.safety.minTokenAgeMinutes, config.risk.positionSizeSol]);

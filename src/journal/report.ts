@@ -54,6 +54,8 @@ export interface Report {
   shadow: { passed: ShadowGroup; rejected: ShadowGroup; all: ShadowGroup };
   filters: FilterStat[];
   decisions: { strategy: string; action: string; n: number }[];
+  /** Closed trades per strategy (version suffixes merged: momentum-v2 and momentum-v3 are both "momentum"). */
+  byStrategy: { strategy: string; closed: number; wins: number; pnlSol: number; avgPnlPct: number }[];
   screenings24h: { total: number; passed: number };
   /** Go-live checklist computed from the journal. Advisory: nothing enforces it, but read it before funding a wallet. */
   readiness: { ready: boolean; checks: ReadinessCheck[] };
@@ -138,9 +140,10 @@ function shadowGroup(rows: OutRow[]): ShadowGroup {
 
 /** Performance + filter-quality report from the journal. Pure SQL reads, cheap enough for every dashboard load. */
 /** Closed-trade statistics for one mode since a time. */
-function tradeStats(sql: Sql, mode: string, since: number): { trades: TradeStats } {
+function tradeStats(sql: Sql, mode: string, since: number, strategy?: string): { trades: TradeStats } {
   const closed = sql.all<{ cost_sol: number; pnl_sol: number; opened_at: number; closed_at: number; exit_reason: string }>(
-    "SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?", mode, since);
+    `SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?${strategy === undefined ? '' : ' AND strategy = ?'}`,
+    mode, since, ...(strategy === undefined ? [] : [strategy]));
   closed.sort((a, b) => a.closed_at - b.closed_at);
   let cum = 0, peak = 0, maxDd = 0;
   for (const t of closed) { cum += t.pnl_sol; peak = Math.max(peak, cum); maxDd = Math.max(maxDd, peak - cum); }
@@ -173,6 +176,25 @@ function tradeStats(sql: Sql, mode: string, since: number): { trades: TradeStats
     spanDays: closed.length ? +((closed[closed.length - 1]!.closed_at - closed[0]!.opened_at) / 86_400_000).toFixed(2) : 0,
   };
   return { trades };
+}
+
+function byStrategy(sql: Sql, mode: string, since: number): Report['byStrategy'] {
+  const rows = sql.all<{ strategy: string | null; cost_sol: number; pnl_sol: number }>(
+    "SELECT strategy, cost_sol, pnl_sol FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?", mode, since);
+  const m = new Map<string, { closed: number; wins: number; pnl: number; pctSum: number }>();
+  for (const r of rows) {
+    const k = (r.strategy ?? 'unknown').replace(/-v\d+$/, '');
+    const e = m.get(k) ?? { closed: 0, wins: 0, pnl: 0, pctSum: 0 };
+    e.closed++; if (r.pnl_sol > 0) e.wins++; e.pnl += r.pnl_sol; e.pctSum += r.cost_sol > 0 ? (r.pnl_sol / r.cost_sol) * 100 : 0;
+    m.set(k, e);
+  }
+  return [...m].map(([strategy, e]) => ({ strategy, closed: e.closed, wins: e.wins, pnlSol: +e.pnl.toFixed(4), avgPnlPct: +(e.pctSum / e.closed).toFixed(1) }))
+    .sort((a, b) => b.closed - a.closed);
+}
+
+/** One strategy's closed trades (e.g. the graduation play, which runs next to the main strategy). */
+export function strategyStats(sql: Sql, mode: string, strategy: string, since: number): TradeStats {
+  return tradeStats(sql, mode, since, strategy).trades;
 }
 
 export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 30 * 24 * 3_600_000): Report {
@@ -218,6 +240,7 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
     filters,
     decisions: sql.all<{ strategy: string; action: string; n: number }>(
       'SELECT strategy, action, COUNT(*) AS n FROM decisions WHERE at >= ? GROUP BY strategy, action ORDER BY strategy, action', since),
+    byStrategy: byStrategy(sql, mode, since),
     screenings24h: { total: s24?.total ?? 0, passed: s24?.passed ?? 0 },
     readiness: readiness(trades, shadow),
   };

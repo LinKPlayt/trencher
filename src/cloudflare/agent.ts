@@ -179,6 +179,7 @@ export class TraderAgent {
       trades: app.portfolio.closedTrades(30),
       report: buildReport(this.sql, app.config.mode, Date.now(), 30 * 86_400_000),
       paperProof: app.paperProof(),
+      graduation: app.graduationInfo(),
       equity: app.history.equity(app.config.mode, rangeMs(range)),
       discovery: app.discovery.hub.stats(),
       rpc: app.discovery.rpc.health(),
@@ -218,6 +219,7 @@ export class TraderAgent {
         case '/decisions': return json(this.sql.all('SELECT * FROM decisions ORDER BY at DESC LIMIT ?', limit));
         case '/screenings': return json(this.sql.all('SELECT id, mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, reason FROM screenings ORDER BY at DESC LIMIT ?', limit));
         case '/strategy': return json(this.strategyInfo(app));
+        case '/graduation': return json(app.graduationInfo());
         case '/usage': return json(this.usageInfo(app));
         case '/trades.csv': return csv(app.portfolio.closedTrades(10_000), app.config.mode);
         case '/logs': return json(this.logs.slice(-limit));
@@ -266,6 +268,12 @@ export class TraderAgent {
       const body = (await req.json().catch(() => ({}))) as { kind?: string };
       try { app.setStrategy(String(body.kind)); return json(this.strategyInfo(app)); }
       catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/graduation') {
+      const body = (await req.json().catch(() => ({}))) as { enabled?: unknown };
+      if (typeof body.enabled !== 'boolean') return json({ error: 'enabled must be true or false' }, 400);
+      return json(app.setGraduation(body.enabled));
     }
 
     if (req.method === 'POST' && path === '/recap') {

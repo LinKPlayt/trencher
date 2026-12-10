@@ -1,6 +1,13 @@
 import type { RiskConfig } from '../config.js';
 import type { Controls } from '../control/controls.js';
-import { remainingCost, type Portfolio, type Position } from '../portfolio/portfolio.js';
+import { remainingCost, type Portfolio, type Position, type StrategyFilter } from '../portfolio/portfolio.js';
+import { GRADUATION_STRATEGY } from '../strategy/graduation.js';
+
+/** The main strategy's limits leave out the graduation play, which has its own (see canOpenSide). */
+const MAIN: StrategyFilter = { except: GRADUATION_STRATEGY };
+
+/** A strategy running next to the main one with its own slots, size and daily cap. */
+export interface SideLimits { strategy: string; maxOpen: number; maxEntriesPerDay: number; sizeSol: number }
 
 export interface Gate { ok: boolean; reason: string }
 
@@ -32,13 +39,13 @@ export class RiskManager {
     return this.controls?.state().killed ?? false;
   }
 
-  canOpen(pf: Portfolio, now = Date.now()): Gate {
+  /** Kill switch, pause, the live paper-proof gate and the daily loss limit: shared by every strategy. */
+  private shared(pf: Portfolio, now: number): Gate | undefined {
     const c = this.controls?.state();
     if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
     if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
     const extra = this.entryGate?.();
     if (extra && !extra.ok) return extra;
-    if (pf.positions.length >= this.cfg.maxOpenPositions) return { ok: false, reason: 'max open positions reached' };
     // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
     // deep under water, and only notices once those positions are finally sold.
     const realised = pf.realisedPnlToday(now);
@@ -47,13 +54,36 @@ export class RiskManager {
     if (pnl <= -this.cfg.maxDailyLossSol) {
       return { ok: false, reason: `daily loss limit hit (${pnl.toFixed(3)} SOL${openLoss < 0 ? `, ${openLoss.toFixed(3)} of it in open positions` : ''})` };
     }
-    if (pf.entriesToday(now) >= this.cfg.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${this.cfg.maxEntriesPerDay})` };
-    const streak = pf.lossStreak();
+    return undefined;
+  }
+
+  canOpen(pf: Portfolio, now = Date.now()): Gate {
+    const blocked = this.shared(pf, now);
+    if (blocked) return blocked;
+    if (pf.openOf(MAIN).length >= this.cfg.maxOpenPositions) return { ok: false, reason: 'max open positions reached' };
+    if (pf.entriesToday(now, MAIN) >= this.cfg.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${this.cfg.maxEntriesPerDay})` };
+    const streak = pf.lossStreak(MAIN);
     if (this.cfg.lossStreakLimit > 0 && streak.count >= this.cfg.lossStreakLimit && streak.lastClosedAt !== undefined) {
       const until = streak.lastClosedAt + this.cfg.lossStreakCooldownMinutes * 60_000;
       if (now < until) return { ok: false, reason: `cooling down after ${streak.count} losses in a row (until ${new Date(until).toISOString()})` };
     }
     if (this.positionSize(pf, 0) <= 0) return { ok: false, reason: 'exposure cap or balance leaves no room for a minimum-size entry' };
+    return { ok: true, reason: 'ok' };
+  }
+
+  /**
+   * Gate for a strategy with its own slots and daily cap (the graduation play). It shares the kill switch, pause,
+   * paper-proof gate and daily loss limit with the main strategy, but not the main one's slots, exposure, entry cap
+   * or loss-streak pause: a statistical edge needs every signal, and its losses must not pause the other strategy.
+   */
+  canOpenSide(pf: Portfolio, lim: SideLimits, now = Date.now()): Gate {
+    const blocked = this.shared(pf, now);
+    if (blocked) return blocked;
+    const only = { only: lim.strategy };
+    const open = pf.openOf(only).length;
+    if (open >= lim.maxOpen) return { ok: false, reason: `${open} open (max ${lim.maxOpen})` };
+    if (pf.entriesToday(now, only) >= lim.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${lim.maxEntriesPerDay})` };
+    if (pf.cashSol - 0.01 < lim.sizeSol) return { ok: false, reason: 'not enough cash' };
     return { ok: true, reason: 'ok' };
   }
 
@@ -65,7 +95,7 @@ export class RiskManager {
     const base = this.cfg.positionSizeSol;
     const c = Math.max(0, Math.min(1, conviction));
     const wanted = this.cfg.sizeByConviction ? base * (0.5 + c) : base;
-    const room = Math.min(this.cfg.maxExposureSol - pf.exposureSol(), pf.cashSol - 0.01 /* keep fee reserve */);
+    const room = Math.min(this.cfg.maxExposureSol - pf.exposureSol(MAIN), pf.cashSol - 0.01 /* keep fee reserve */);
     const size = Math.min(wanted, room);
     return size >= base * MIN_SIZE_FRACTION ? +size.toFixed(4) : 0;
   }

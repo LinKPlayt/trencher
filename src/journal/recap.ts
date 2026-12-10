@@ -1,4 +1,5 @@
 import type { SolPrice } from '../data/solPrice.js';
+import { GRADUATION_STRATEGY } from '../strategy/graduation.js';
 import type { Portfolio } from '../portfolio/portfolio.js';
 import type { MarketRegime } from '../risk/regime.js';
 import { KeyValue, type Sql } from '../store/sql.js';
@@ -66,6 +67,11 @@ export class DailyRecap {
     if (trades.length) {
       const best = trades.reduce((a, b) => (b.pnlPct > a.pnlPct ? b : a));
       parts.push(`${trades.length} trade${trades.length === 1 ? '' : 's'}, ${wins} won, realised ${sign(realised)}${realised.toFixed(4)} SOL. Best: ${best.symbol} ${sign(best.pnlPct)}${best.pnlPct.toFixed(0)}%.`);
+      const plays = trades.filter((t) => t.strategy === GRADUATION_STRATEGY);
+      if (plays.length && plays.length < trades.length) {
+        const pp = plays.reduce((s, t) => s + t.pnlSol, 0);
+        parts.push(`Graduation play: ${plays.length} of them, ${sign(pp)}${pp.toFixed(4)} SOL.`);
+      }
     } else parts.push('No trades closed in the last 24h.');
     parts.push(`${pf.positions.length} open position${pf.positions.length === 1 ? '' : 's'}.`);
     const reg = this.d.regime?.current(now);

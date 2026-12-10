@@ -7,3 +7,6 @@ jup/
 jup1m/
 live/
 __pycache__/
+bn/
+curve/data/
+c1m/

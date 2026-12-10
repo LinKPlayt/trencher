@@ -123,6 +123,21 @@ const schema = z.object({
   /** Finished shadow outcomes the adaptive strategy needs before it may decide. */
   ADAPTIVE_MIN_SAMPLES: num(60),
 
+  // ---- Graduation play (docs/RESEARCH.md, round 2) ----
+  /**
+   * Buy pump.fun tokens whose bonding curve just crossed GRADUATION_ENTRY_PCT, sell a minute after they graduate.
+   * Runs next to the main strategy with its own slots and daily cap; shares the kill switch, pause, daily loss limit
+   * and (live) paper-proof gate. Can also be switched on and off in the app.
+   */
+  GRADUATION_PLAY: bool(false),
+  GRADUATION_ENTRY_PCT: z.coerce.number().min(50).max(98).default(90),
+  GRADUATION_STOP_PCT: z.coerce.number().min(5).max(60).default(25),
+  GRADUATION_MAX_MINUTES: z.coerce.number().min(5).max(240).default(60),
+  GRADUATION_EXIT_DELAY_SECONDS: z.coerce.number().min(0).max(900).default(60),
+  GRADUATION_POSITION_SOL: num(0.1),
+  GRADUATION_MAX_OPEN: z.coerce.number().int().min(1).max(10).default(2),
+  GRADUATION_MAX_ENTRIES_PER_DAY: z.coerce.number().int().min(1).max(500).default(40),
+
   // ---- Live execution ----
   /** Per-trade ceiling in live mode (code caps it further, see HARD_LIMITS in execution/live.ts). */
   LIVE_MAX_TRADE_SOL: num(0.05),
@@ -267,6 +282,16 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
     strategy: {
       kind: p.STRATEGY,
       adaptiveMinSamples: p.ADAPTIVE_MIN_SAMPLES,
+    },
+    graduation: {
+      enabled: p.GRADUATION_PLAY,
+      entryPct: p.GRADUATION_ENTRY_PCT,
+      stopPct: p.GRADUATION_STOP_PCT,
+      maxMinutes: p.GRADUATION_MAX_MINUTES,
+      exitDelaySeconds: p.GRADUATION_EXIT_DELAY_SECONDS,
+      positionSol: p.GRADUATION_POSITION_SOL,
+      maxOpen: p.GRADUATION_MAX_OPEN,
+      maxEntriesPerDay: p.GRADUATION_MAX_ENTRIES_PER_DAY,
     },
     alerts: {
       webhookUrl: p.ALERT_WEBHOOK_URL,

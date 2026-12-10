@@ -109,7 +109,11 @@ export class Watchlist {
     if (e.devWallets?.length) entry.devWallets = [...new Set([...(entry.devWallets ?? []), ...e.devWallets])];
     if (entry.platform === 'dexscreener' && e.platform !== 'dexscreener') entry.platform = e.platform;
     if (entry.state === 'dropped') {
-      if (!(e.kind === 'graduation' && entry.graduatedAt === undefined && REVIVED_BY_GRADUATION.test(entry.lastReason ?? ''))) return { entry, isNew };
+      if (!(e.kind === 'graduation' && entry.graduatedAt === undefined && REVIVED_BY_GRADUATION.test(entry.lastReason ?? ''))) {
+        // Still remember when it graduated: a graduation play holding it (dropped as 'bought') sells on this.
+        if (e.kind === 'graduation') entry.graduatedAt ??= at;
+        return { entry, isNew };
+      }
       entry.state = 'curve';
       entry.checks = 0;
     }

@@ -19,6 +19,7 @@ import type { MarketRegime, Regime } from './risk/regime.js';
 import { fractionOf, type RiskManager } from './risk/riskManager.js';
 import { failures } from './safety/index.js';
 import { preScreen, screenToken, type ScreenResult } from './safety/screener.js';
+import { GRADUATION_STRATEGY, type GraduationPlay } from './strategy/graduation.js';
 import type { Decision, Strategy } from './strategy/strategy.js';
 import type { LaunchInfo, TokenSnapshot } from './types.js';
 import type { UsageMeter } from './usage.js';
@@ -55,6 +56,10 @@ export interface EngineDeps {
   recap?: DailyRecap;
   /** Outbound-request budget per run (Cloudflare Workers Free allows 50). Absent = unlimited. */
   usage?: UsageMeter;
+  /** Near-graduation curve trades, next to the main strategy (strategy/graduation.ts). Exits run even while it is off. */
+  graduation?: GraduationPlay;
+  /** Live mode: the executor refuses any buy above this (LIVE_MAX_TRADE_SOL), so entries are sized to fit under it. */
+  maxTradeSol?: number;
 }
 
 /** After exiting a position, don't re-buy the same token for this long. */
@@ -218,6 +223,8 @@ export class Engine {
     // The kill switch stops everything. Otherwise keep screening even while entries are closed (cooldown,
     // pause, full slots, risk-off): the journal, the Scanned view and the self-learning model keep getting data.
     if (this.d.controls?.state().killed) return;
+    // Time-sensitive and cheap (2 requests): before the main strategy's screening uses up the run's budget.
+    if (this.d.graduation?.cfg.enabled) await this.runGraduation(regime);
 
     // With entries closed, screening only feeds the journal and the learner: check fewer tokens per cycle.
     const learningOnly = !gate.ok || regime?.state === 'risk-off';
@@ -240,12 +247,49 @@ export class Engine {
     for (const pick of buys) {
       const g = this.d.risk.canOpen(pf);
       if (!g.ok) { log.info(`skip ${pick.symbol}: ${g.reason}`); break; }
-      const size = +(this.d.risk.positionSize(pf, pick.conviction) * (regime?.sizeMult ?? 1)).toFixed(4);
+      const size = this.capSize(this.d.risk.positionSize(pf, pick.conviction) * (regime?.sizeMult ?? 1));
       if (size < 0.005) break;
       if (!this.budgetOk(ENTRY_RESERVE)) break;
       if (await this.enter(pick, size, byMint.get(pick.mint))) entered++;
     }
     log.info('tick done', { passed: candidates.length, buys: buys.length, entered, ...this.summary() });
+  }
+
+  /**
+   * The graduation play's entries: tokens whose curve just crossed the entry level. Every signal is journaled, bought
+   * or not, so the app can show what the play saw. Entries follow its own limits (RiskManager.canOpenSide).
+   */
+  private async runGraduation(regime?: Regime) {
+    const g = this.d.graduation!;
+    if (!this.budgetOk(2 + ENTRY_RESERVE)) return;
+    const picks = await g.scan();
+    if (g.lastError) log.debug('graduation scan failed', { err: g.lastError });
+    const pf = this.d.portfolio;
+    for (const { token: t, rationale } of picks) {
+      g.markActed(t.mint);
+      const lim = { strategy: GRADUATION_STRATEGY, maxOpen: g.cfg.maxOpen, maxEntriesPerDay: g.cfg.maxEntriesPerDay, sizeSol: g.cfg.positionSol };
+      const gate = this.d.risk.canOpenSide(pf, lim);
+      const blocked = pf.holds(t.mint) ? 'already held'
+        : pf.reentryBlock(t.mint, REENTRY_COOLDOWN_MS) ? 'traded before'
+        : !gate.ok ? gate.reason
+        : regime?.state === 'risk-off' ? `market risk-off (${regime.reasons.join('; ')})`
+        : !this.budgetOk(ENTRY_RESERVE) ? 'request budget for this run used up'
+        : undefined;
+      const data = { curvePct: +t.progressPct.toFixed(2), launchedAt: t.createdAt, mcapUsd: t.mcapUsd, holders: t.holders, ...(blocked ? { entriesClosed: blocked } : {}) };
+      this.d.journal?.recordDecision({ mint: t.mint, symbol: t.symbol, strategy: GRADUATION_STRATEGY, action: blocked ? 'skip' : 'buy',
+        conviction: 0.5, sizeSol: blocked ? undefined : g.cfg.positionSol, rationale, data });
+      if (blocked) { log.info(`graduation signal ${t.symbol} not bought: ${blocked}`, { mint: t.mint, curvePct: data.curvePct }); continue; }
+      const size = this.capSize(g.cfg.positionSol * (regime?.sizeMult ?? 1));
+      if (size < 0.005) continue;
+      await this.enter({ mint: t.mint, symbol: t.symbol, action: 'buy', conviction: 0.5, rationale }, size, undefined, {
+        strategy: GRADUATION_STRATEGY, state: { entryCurvePct: t.progressPct, imageUrl: t.imageUrl },
+      });
+    }
+  }
+
+  /** Entry size in SOL, capped by the live per-trade limit (a bigger buy would only be refused by the executor). */
+  private capSize(sol: number): number {
+    return +Math.min(sol, this.d.maxTradeSol ?? Infinity).toFixed(4);
   }
 
   /** `entriesClosed`: entries are closed, so the decisions are only journaled (marked with the reason), never acted on. */
@@ -429,7 +473,7 @@ export class Engine {
     try { this.d.alert?.(level, text, mint); } catch { /* alerts must never break trading */ }
   }
 
-  private async enter(pick: Decision, size: number, screened?: ScreenResult): Promise<boolean> {
+  private async enter(pick: Decision, size: number, screened?: ScreenResult, opts: { strategy?: string; state?: Partial<Position['state']> } = {}): Promise<boolean> {
     const { mint, symbol } = pick;
     if (this.d.preBuyCheck) {
       let problems: string[];
@@ -447,9 +491,9 @@ export class Engine {
       if (fill.tokenAmountRaw <= 0n) throw new Error('buy returned no tokens');
       const m = screened?.snapshot.market;
       this.d.portfolio.open({
-        mint, symbol, tokensRaw: fill.tokenAmountRaw, costSol: fill.solSpent, strategy: this.d.strategy.name,
+        mint, symbol, tokensRaw: fill.tokenAmountRaw, costSol: fill.solSpent, strategy: opts.strategy ?? this.d.strategy.name,
         conviction: pick.conviction, route: fill.route, signature: fill.signature, reason: pick.rationale,
-        state: { entryLiquidityUsd: m?.liquidityUsd, entryPriceUsd: m?.priceUsd, imageUrl: m?.imageUrl },
+        state: { entryLiquidityUsd: m?.liquidityUsd, entryPriceUsd: m?.priceUsd, imageUrl: m?.imageUrl, ...opts.state },
       });
       this.d.hub.watchlist.drop(mint, 'bought');
       this.recordEquity(true);
@@ -470,6 +514,13 @@ export class Engine {
     // One batched call gives current liquidity for every position (LP-pull detection).
     let pairs = new Map<string, DsPair[]>();
     try { pairs = await this.fetchPairs(positions.map((p) => p.mint)); } catch (err) { log.debug('position market fetch failed', { err: String(err) }); }
+    // Graduation plays: has the curve completed? One batched call; the migration feed also reports graduations.
+    const g = this.d.graduation;
+    const plays = g ? positions.filter((p) => p.strategy === GRADUATION_STRATEGY && !p.state.graduatedAt) : [];
+    let curves = new Map<string, { graduatedAt?: number }>();
+    if (g && plays.length) {
+      try { curves = await g.status(plays.map((p) => p.mint)); } catch (err) { log.debug('curve status failed', { err: String(err) }); }
+    }
 
     for (const p of positions) {
       if (this.selling.has(p.mint)) continue;
@@ -490,6 +541,13 @@ export class Engine {
         pf.mark(p.mint, value);
         const marked = pf.get(p.mint);
         if (marked) this.d.history?.recordMark(marked.id, marked.lastMultiple, value);
+        if (g && p.strategy === GRADUATION_STRATEGY) {
+          const graduatedAt = p.state.graduatedAt ?? curves.get(p.mint)?.graduatedAt ?? this.d.hub.watchlist.get(p.mint)?.graduatedAt;
+          if (graduatedAt && !p.state.graduatedAt) pf.updateState(p.mint, { graduatedAt });
+          const reason = this.d.risk.killSwitchEngaged() ? 'kill switch' : g.exitFor(p, marked?.lastMultiple ?? 1, graduatedAt);
+          if (reason) await this.exit(p.mint, 1, reason);
+          continue;
+        }
         const action = this.d.risk.exitAction(pf.get(p.mint)!, value, { liquidityUsd: market?.liquidityUsd, priceUsd: market?.priceUsd });
         if (action) await this.exit(p.mint, action.fraction, action.reason, action.tpLevel);
       } catch (err) {
@@ -520,7 +578,8 @@ export class Engine {
     // past its max hold, or has gone unpriced for a long time, try selling at whatever the market gives.
     if (!rugged && failuresNow % 10 === 0) {
       const ageMin = (Date.now() - p.openedAt) / 60_000;
-      if (ageMin >= this.d.cfg.risk.maxHoldMinutes || failuresNow >= NO_PRICE_SELL_AFTER) {
+      const maxHold = p.strategy === GRADUATION_STRATEGY && this.d.graduation ? this.d.graduation.cfg.maxMinutes : this.d.cfg.risk.maxHoldMinutes;
+      if (ageMin >= maxHold || failuresNow >= NO_PRICE_SELL_AFTER) {
         const closed = await this.exit(p.mint, 1, `no price for ${failuresNow} checks: sold at market`);
         if (closed) log.warn(`sold ${p.symbol} blind after ${failuresNow} failed valuations`, { pnlSol: +closed.pnlSol.toFixed(4) });
       }

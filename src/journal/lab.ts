@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { GRADUATION_STRATEGY } from '../strategy/graduation.js';
 import type { Sql } from '../store/sql.js';
 import { evaluate, lab, parsePath, usablePath, type CostModel, type ExitParams, type LabReport, type LabSample, type Stats } from '../strategy/backtest.js';
 
@@ -94,7 +95,8 @@ function entryCheck(sql: Sql, samples: (LabSample & { mint: string })[], current
   const from = Math.min(...samples.map((s) => s.at));
   const to = Math.max(...samples.map((s) => s.at)) + DECISION_WINDOW_MS;
   const decisions = sql.all<{ mint: string; at: number; action: string }>(
-    'SELECT mint, at, action FROM decisions WHERE at >= ? AND at <= ? ORDER BY at LIMIT 20000', from, to);
+    // The graduation play trades curve tokens on its own signal: its decisions don't judge the main strategy's picks.
+    'SELECT mint, at, action FROM decisions WHERE at >= ? AND at <= ? AND strategy IS NOT ? ORDER BY at LIMIT 20000', from, to, GRADUATION_STRATEGY);
   const byMint = new Map<string, { at: number; action: string }[]>();
   for (const d of decisions) {
     const xs = byMint.get(d.mint) ?? [];

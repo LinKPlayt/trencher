@@ -21,6 +21,9 @@ export interface PositionState {
   valuationFailures?: number;
   /** Token logo for the app. */
   imageUrl?: string;
+  /** Graduation play: curve progress (%) at entry, and when the token graduated (ms). */
+  entryCurvePct?: number;
+  graduatedAt?: number;
 }
 
 export interface Position {
@@ -94,6 +97,16 @@ export function remainingCost(p: Pick<Position, 'costSol' | 'tokensBought' | 'to
   if (bought === 0n) return 0;
   // 1e6 fixed-point keeps precision without converting huge raw amounts to floats.
   return (p.costSol * Number((BigInt(p.tokensHeld) * 1_000_000n) / bought)) / 1_000_000;
+}
+
+/** Limits per strategy: `only` one strategy's positions, or every strategy `except` one. */
+export interface StrategyFilter { only?: string; except?: string }
+const matches = (strategy: string | undefined, f: StrategyFilter) =>
+  f.only !== undefined ? strategy === f.only : f.except !== undefined ? strategy !== f.except : true;
+function strategyWhere(f?: StrategyFilter): [string, string[]] {
+  if (f?.only !== undefined) return [' AND strategy = ?', [f.only]];
+  if (f?.except !== undefined) return [' AND strategy IS NOT ?', [f.except]];
+  return ['', []];
 }
 
 const startOfUtcDay = (now: number) => { const d = new Date(now); d.setUTCHours(0, 0, 0, 0); return d.getTime(); };
@@ -249,8 +262,14 @@ export class Portfolio {
     return this.open_.reduce((s, p) => s + Math.min(0, p.lastValueSol - remainingCost(p)), 0);
   }
 
-  entriesToday(now = Date.now()): number {
-    return this.sql.get<{ n: number }>('SELECT COUNT(*) AS n FROM positions WHERE mode = ? AND opened_at >= ?', this.mode, startOfUtcDay(now))?.n ?? 0;
+  entriesToday(now = Date.now(), f?: StrategyFilter): number {
+    const [cond, args] = strategyWhere(f);
+    return this.sql.get<{ n: number }>(`SELECT COUNT(*) AS n FROM positions WHERE mode = ? AND opened_at >= ?${cond}`, this.mode, startOfUtcDay(now), ...args)?.n ?? 0;
+  }
+
+  /** Open positions, optionally of one strategy only or of every strategy but one. */
+  openOf(f?: StrategyFilter): readonly Position[] {
+    return f ? this.open_.filter((p) => matches(p.strategy, f)) : this.open_;
   }
 
   /** SOL spent today on buys (live daily spend cap). */
@@ -259,9 +278,10 @@ export class Portfolio {
   }
 
   /** Consecutive losing closed trades (most recent first) and when the last one closed. */
-  lossStreak(): { count: number; lastClosedAt?: number } {
+  lossStreak(f?: StrategyFilter): { count: number; lastClosedAt?: number } {
+    const [cond, args] = strategyWhere(f);
     const rows = this.sql.all<{ pnl_sol: number; closed_at: number }>(
-      "SELECT pnl_sol, closed_at FROM positions WHERE mode = ? AND status = 'closed' ORDER BY closed_at DESC LIMIT 20", this.mode);
+      `SELECT pnl_sol, closed_at FROM positions WHERE mode = ? AND status = 'closed'${cond} ORDER BY closed_at DESC LIMIT 20`, this.mode, ...args);
     let count = 0;
     for (const r of rows) { if (r.pnl_sol < 0) count++; else break; }
     return { count, lastClosedAt: rows[0]?.closed_at };
@@ -281,8 +301,8 @@ export class Portfolio {
   }
 
   /** Cost basis still at risk in open positions. */
-  exposureSol(): number {
-    return this.open_.reduce((s, p) => s + remainingCost(p), 0);
+  exposureSol(f?: StrategyFilter): number {
+    return this.openOf(f).reduce((s, p) => s + remainingCost(p), 0);
   }
 
   equitySol(): number {
