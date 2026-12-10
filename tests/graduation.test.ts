@@ -10,6 +10,7 @@ import { Journal } from '../src/journal/journal.js';
 import { buildReport } from '../src/journal/report.js';
 import { Portfolio } from '../src/portfolio/portfolio.js';
 import { RiskManager } from '../src/risk/riskManager.js';
+import type { MarketRegime, Regime } from '../src/risk/regime.js';
 import { openDb } from '../src/store/db.js';
 import { curvePctAtPrice, GRADUATION_STRATEGY, GraduationPlay, nonStandardCurve, type GraduationConfig } from '../src/strategy/graduation.js';
 import { MomentumStrategy } from '../src/strategy/momentum.js';
@@ -146,7 +147,7 @@ class FakeExecutor implements Executor {
   async valueOf(_mint: string, amount: bigint) { return Number(amount) * this.price; }
 }
 
-function rig(env: Record<string, string> = {}, maxTradeSol?: number) {
+function rig(env: Record<string, string> = {}, maxTradeSol?: number, regime?: Partial<Regime>) {
   const cfg = loadConfig({ DISCOVERY_SOURCES: 'pumpportal', GRADUATION_PLAY: 'true', ...env });
   const db = openDb(':memory:');
   const pf = new Portfolio(db, 'paper', 5);
@@ -159,6 +160,7 @@ function rig(env: Record<string, string> = {}, maxTradeSol?: number) {
   const engine = new Engine({
     cfg, jup: {} as never, executor: ex, portfolio: pf, risk, strategy: new MomentumStrategy(),
     hub, controls, journal: new Journal(db), fetchPairs: async () => new Map(), graduation, maxTradeSol,
+    regime: regime ? ({ current: () => ({ sizeMult: 1, reasons: [], solUsd: null, sol1hPct: null, memeMedianX60: null, memeSamples: 0, rugRatePct: null, at: Date.now(), ...regime }) } as unknown as MarketRegime) : undefined,
   });
   return { cfg, db, pf, ex, f, engine, controls, risk, graduation };
 }
@@ -230,6 +232,18 @@ describe('Engine graduation play', () => {
     f.above = [tok('CAPPED', 91, 1, Date.now())];
     await engine.tick();
     expect(pf.get('CAPPED')!.costSol).toBeCloseTo(0.03);
+  });
+
+  it('keeps its tested size in a cold meme market, and stands aside when SOL crashes', async () => {
+    const cold = rig({}, undefined, { state: 'caution', sizeMult: 0.5, reasons: ['cold launch market'] });
+    cold.f.above = [tok('COLD', 91, 1, Date.now())];
+    await cold.engine.tick();
+    expect(cold.pf.get('COLD')!.costSol).toBeCloseTo(0.1);
+    const crash = rig({}, undefined, { state: 'risk-off', sizeMult: 0, reasons: ['SOL -6% in 1h'] });
+    crash.f.above = [tok('CRASH', 91, 1, Date.now())];
+    await crash.engine.tick();
+    expect(crash.pf.holds('CRASH')).toBe(false);
+    expect(JSON.parse(crash.db.get<{ data: string }>('SELECT data FROM decisions')!.data).entriesClosed).toMatch(/risk-off/);
   });
 
   it('keeps managing open plays after it is switched off', async () => {

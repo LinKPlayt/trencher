@@ -43,7 +43,7 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
   - **Caution, half size:** SOL fell at least `REGIME_SOL_CAUTION_PCT` (3%) in the last hour; or the median 60-minute return of tokens screened in the last 6 hours is below `REGIME_COLD_MEDIAN_X60` (0.8x, at least 10 samples); or 60% or more of them rugged.
   - SOL/USD comes from Jupiter's free price API, once a minute. If it is unavailable, the SOL checks are skipped (other checks still apply).
   - Open positions are always managed. A push alert fires when the market enters and leaves risk-off. The app shows the current state and reasons.
-- **Sizing:** `POSITION_SIZE_SOL × (0.5 + conviction)` when `SIZE_BY_CONVICTION=true`. That gives 0.5x to 1.5x, capped by remaining exposure and by cash minus a 0.01 SOL reserve. In live mode, `LIVE_MAX_TRADE_SOL` and the compiled-in `HARD_LIMITS` cap it further.
+- **Sizing:** `POSITION_SIZE_SOL × (0.5 + conviction)` when `SIZE_BY_CONVICTION=true`. That gives 0.5x to 1.5x, capped by remaining exposure and by cash minus a 0.01 SOL reserve. In live mode every entry is also capped at `LIVE_MAX_TRADE_SOL` (the live executor refuses anything bigger), and the compiled-in `HARD_LIMITS` cap that.
 - **On-chain pre-buy check** (`ONCHAIN_PREBUY_CHECK`): reads the mint account over RPC immediately before the swap.
   - It refuses the buy on any of these: a live mint or freeze authority, a permanent delegate, an active transfer hook, a non-transferable or pausable token, new accounts frozen by default, or a transfer fee.
   - This catches anything that changed since RugCheck indexed the token.
@@ -79,6 +79,37 @@ Exits that don't wait for a tick:
 - **Dust:** a partial sell that would leave less than 0.003 SOL sells everything instead.
 
 The ladder plus the break-even stop is the core idea. Once the first take-profit has filled, a position can no longer turn into a loss, and the rest rides with a trailing stop.
+
+## The graduation play
+
+A second, independent strategy (`GRADUATION_PLAY`, or Settings → Graduation play in the app). It doesn't use the
+filters or the decision maker above. It trades the end of a pump.fun bonding curve: the curve's price rises steeply
+as it fills, and a token bought at 90% sold is worth about 1.65x if the curve completes. Why and how well it worked
+in testing: [RESEARCH.md](RESEARCH.md#round-2-the-graduation-play).
+
+- **Signal:** every full loop, two requests to Jupiter's free token API list pump.fun curves between 78% and 99.5%
+  sold that traded in the last 5 minutes. A token is bought when its curve has **just crossed** `GRADUATION_ENTRY_PCT`
+  (90): it was seen below that level earlier, it launched under 10 minutes ago, or the scanner has been watching
+  for 5+ minutes without a gap (so anything new above the level crossed since the last poll). Only SOL-quoted
+  curves, never a completed one, and never the same token twice.
+- **Exits** (instead of the table above):
+  1. **Graduated:** sell `GRADUATION_EXIT_DELAY_SECONDS` (60) after the curve completes. Jupiter reports a
+     graduation about 13 seconds after it happens; PumpPortal's migration event is a second source.
+  2. **Curve stop:** the price falls `GRADUATION_STOP_PCT` (25%) below entry before graduating (judged on the sell
+     quote, with an allowance for the fees already in it).
+  3. **Time limit:** not graduated after `GRADUATION_MAX_MINUTES` (60).
+  4. The kill switch and rug alerts sell plays like any position.
+- **Its own limits:** `GRADUATION_POSITION_SOL` (0.1) per play, `GRADUATION_MAX_OPEN` (2) at once,
+  `GRADUATION_MAX_ENTRIES_PER_DAY` (40). Plays don't use the main strategy's slots, exposure, daily entry cap or
+  losing-streak pause, and the main strategy's trades don't block plays. Shared with the main strategy: the kill
+  switch, pause, `MAX_DAILY_LOSS_SOL` (counting both), market risk-off (a SOL crash), and in live mode the paper-proof
+  gate and `LIVE_MAX_TRADE_SOL`. A "caution" regime doesn't halve plays: it reads the main strategy's screened tokens,
+  and the play was tested at a fixed size. Tokens on other curve designs (more than 1 billion supply, or a market cap
+  that doesn't fit the reported progress) are skipped and counted on the card.
+- **Journal:** every signal is recorded as a decision (`graduation-play`), bought or not, with the reason when it
+  wasn't. Insights splits results by strategy; the daily recap and the Graduation play card show the play's own.
+- **Settings in the app:** entry level, play size, plays open at once, curve stop and time limit.
+- **Requests:** 2 per full loop while on, plus 1 per position check while a play is still on its curve.
 
 ## Measurement: the journal
 

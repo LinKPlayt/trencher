@@ -111,7 +111,7 @@ export class DiscoveryHub {
     if (rug && entry.state !== 'dropped') this.watchlist.drop(entry, 'rugged (rug feed)');
 
     if (first && e.kind === 'graduation') {
-      log.info(`GRADUATED ${entry.symbol ?? '?'} via ${e.source}`, {
+      log.info(`GRADUATED ${entry.symbol ?? e.mint.slice(0, 6) + '…'} via ${e.source}`, {
         mint: e.mint,
         minsOnCurve: entry.launchedAt !== undefined ? +(((e.eventAt ?? e.detectedAt) - entry.launchedAt) / 60_000).toFixed(1) : undefined,
       });
