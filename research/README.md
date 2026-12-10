@@ -28,9 +28,9 @@ as the stop; a stop that gaps through fills near the open; and wick highs count 
 
 ## Round 2: bonding-curve study (`curve/`) and trend following
 
-The graduation play the app runs (`GRADUATION_PLAY`) comes from these scripts. Each cohort is every pump.fun launch
-in a time window, dead ones included, in its own folder (`COHORT=...`). The rules were fixed before the holdout
-cohorts were opened: see `curve/PREREGISTERED_B.md` and `curve/PREREGISTERED_C.md`.
+The graduation play in the app (`GRADUATION_PLAY`) comes from these scripts. Each cohort is every pump.fun launch
+in a time window, dead ones included, in its own folder (`COHORT=...`). The rules were fixed before each holdout
+cohort was opened: see `curve/PREREGISTERED_B.md`, `curve/PREREGISTERED_C.md` and `curve/PREREGISTERED_D.md`.
 
 | Step | Command | What it does |
 |---|---|---|
@@ -39,7 +39,11 @@ cohorts were opened: see `curve/PREREGISTERED_B.md` and `curve/PREREGISTERED_C.m
 | 3 | `COHORT=data/A python3 pools.py` | Each curve's quote asset: only SOL-quoted curves follow the SOL curve formula. |
 | 4 | `COHORT=data/A python3 lcsim.py` / `lcfeat.py` | Exploration on the selection cohort: entry level, exit delay, stop, time limit; token age and speed. |
 | 5 | `COHORT=data/B python3 eval_holdout.py` | Scores the pre-registered rules once on a holdout cohort. |
-| - | `python3 variants.py data/B data/C` | Robustness: no lookahead in the time limit, and a live-like faster entry. |
+| 5b | `python3 eval_pooled.py data/C1 data/C2` | The same scoring on several folders pooled (a cohort downloaded in parts, or several cohorts). |
+| 6 | `python3 realcross.py A=data/A B=data/B` | S3 on real crossings only: drops tokens whose price-implied progress is wrong (other curve designs), by volume before entry and by Jupiter's progress field. The cohort D test. |
+| - | `python3 variants.py data/B data/C` | Robustness: no lookahead in the time limit, a live-like faster entry, stops filled 3% and 5% worse. |
+| - | `python3 supply.py data/B` | S3 with and without curves that have more than 1 billion supply (fetches `totalSupply` from Jupiter). |
+| - | `python3 features.py A=... B=...`, `candidates.py`, `churn.py` | Exploration across cohorts: which facts at the crossing sort returns the same way in every cohort, and why. |
 | - | `python3 gradlag.py` | How soon after a graduation Jupiter reports it (the app's exit timing depends on it). |
 | - | `python3 bn_fetch.py`, `python3 trend.py` | Trend following on Solana-ecosystem and major tokens (Binance public archive), chosen on 2020-2023, tested from 2024 on. |
 
