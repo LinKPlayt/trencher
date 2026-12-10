@@ -1,0 +1,9 @@
+# Downloaded data and intermediate results: regenerate with the scripts (see README.md).
+*.json
+*.jsonl
+*.pkl
+*.txt
+jup/
+jup1m/
+live/
+__pycache__/

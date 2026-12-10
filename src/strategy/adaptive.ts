@@ -30,6 +30,8 @@ export const FEATURES: { id: string; label: string; get: (f: Raw, safety: number
   { id: 'safety', label: 'Safety score', get: (_f, s) => s },
   { id: 'liq', label: 'Liquidity', get: (f) => log1p(f.liq) },
   { id: 'mcap', label: 'Market cap', get: (f) => log1p(f.mcap) },
+  // Turnover: the strongest single predictor in the offline research (docs/RESEARCH.md) - heavily traded relative to size.
+  { id: 'turnover', label: 'Volume vs market cap', get: (f) => { const v = num(f.vol1h), c = num(f.mcap); return v !== undefined && c ? Math.min(20, v / c) : undefined; } },
   { id: 'volLiq', label: 'Volume vs liquidity', get: (f) => { const v = num(f.vol1h), l = num(f.liq); return v !== undefined && l ? Math.min(20, v / l) : undefined; } },
   { id: 'buyShare', label: 'Buy pressure', get: (f) => { const b = num(f.buys1h), s = num(f.sells1h); return b !== undefined && s !== undefined && b + s > 0 ? b / (b + s) : undefined; } },
   { id: 'trades', label: 'Trade count', get: (f) => { const b = num(f.buys1h), s = num(f.sells1h); return b !== undefined && s !== undefined ? Math.log1p(b + s) : undefined; } },
@@ -173,7 +175,9 @@ export class AdaptiveStrategy implements Strategy {
 
   constructor(private sql: Sql, private o: AdaptiveOpts) {
     this.kv = new KeyValue(sql);
-    this.model = this.kv.get<AdaptiveModel>(MODEL_KEY);
+    const saved = this.kv.get<AdaptiveModel>(MODEL_KEY);
+    // A model saved before the feature list changed has the wrong shape: ignore it, the next run retrains.
+    this.model = saved && saved.weights?.length === FEATURES.length && saved.mean?.length === FEATURES.length ? saved : undefined;
   }
 
   private loadSamples(): Sample[] {

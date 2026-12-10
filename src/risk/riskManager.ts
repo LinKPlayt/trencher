@@ -25,7 +25,8 @@ const MIN_SIZE_FRACTION = 0.5;
  * The strategy proposes; only the risk manager approves entries, sizes them, and decides exits.
  */
 export class RiskManager {
-  constructor(private cfg: RiskConfig, private controls?: Controls) {}
+  /** @param entryGate extra condition for new entries (live mode: paper trading must have proven the strategy). */
+  constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: () => Gate) {}
 
   killSwitchEngaged(): boolean {
     return this.controls?.state().killed ?? false;
@@ -35,6 +36,8 @@ export class RiskManager {
     const c = this.controls?.state();
     if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
     if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
+    const extra = this.entryGate?.();
+    if (extra && !extra.ok) return extra;
     if (pf.positions.length >= this.cfg.maxOpenPositions) return { ok: false, reason: 'max open positions reached' };
     // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
     // deep under water, and only notices once those positions are finally sold.

@@ -138,6 +138,14 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Token sheet shows the market at the bot's last check (age, 1h and 5m change, buy share, liquidity, volume)
 - [x] Index on decisions by token (schema v10): the token sheet no longer scans 30 days of decisions
 
+## Phase 22: Strategy research ✅
+- [x] Offline research on 3,043 pump.fun graduations over three weeks, dead tokens included: rule search, exit tuning and walk-forward learned filters with pessimistic fills and three cost models. No strategy was profitable out of sample after costs ([RESEARCH.md](RESEARCH.md), scripts in `research/`)
+- [x] Live mode buys nothing until the paper record passes the six trading checks (`LIVE_REQUIRE_PAPER_PROOF`, on by default); the app shows the hold
+- [x] Pools drained below a quarter of the minimum liquidity past the minimum age are dropped for good
+- [x] A token sold at a loss is never screened or bought again, even after the watchlist forgot it; a winner waits out the re-entry cooldown (index on positions by token, schema v11)
+- [x] Turnover (1h volume ÷ market cap) added to the adaptive model; a model saved with the old feature list is retrained instead of used
+- [x] A token dropped while on its bonding curve (out of checks, too old, thin) gets a fresh start when it graduates; before, the graduation was ignored
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

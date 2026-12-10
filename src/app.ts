@@ -3,6 +3,7 @@ import type { Config } from './config.js';
 import { Controls } from './control/controls.js';
 import { Overrides } from './control/overrides.js';
 import { costOf, exitParamsOf, runLab, type StrategyLab } from './journal/lab.js';
+import { paperProof, type PaperProof } from './journal/report.js';
 import { SolPrice } from './data/solPrice.js';
 import { History } from './journal/history.js';
 import { DailyRecap } from './journal/recap.js';
@@ -55,6 +56,8 @@ export interface App {
   checkToken(mint: string): Promise<TokenCheck>;
   /** Replays the exit rules on recent tracked tokens and suggests better ones (cached until settings change). */
   lab(): StrategyLab;
+  /** Has the paper record passed the trading checks? Live entries wait for it unless LIVE_REQUIRE_PAPER_PROOF=false. */
+  paperProof(): PaperProof & { required: boolean };
 }
 
 export interface TokenCheck extends ScreenResult {
@@ -142,7 +145,18 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const regime = new MarketRegime(sql, solPrice, config.regime);
   const recap = new DailyRecap(sql, { portfolio, history, regime, solPrice, lab: () => app.lab() }, (title, body) => alerter.send('info', body, title));
   if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
-  const risk = new RiskManager(config.risk, controls);
+  // Real money only once paper trading has proven the strategy (re-checked every 10 minutes; a cheap query).
+  let proof: { at: number; p: PaperProof } | undefined;
+  const proofNow = () => {
+    if (!proof || Date.now() - proof.at > 10 * 60_000) proof = { at: Date.now(), p: paperProof(sql) };
+    return proof.p;
+  };
+  const gated = config.mode === 'live' && config.live.requirePaperProof;
+  if (gated) log.info(`live entries require paper proof: ${proofNow().summary}`);
+  const risk = new RiskManager(config.risk, controls, gated ? () => {
+    const p = proofNow();
+    return { ok: p.ok, reason: p.ok ? 'ok' : `${p.summary}. Keep paper trading, or set LIVE_REQUIRE_PAPER_PROOF=false at your own risk` };
+  } : undefined);
   const engine = new Engine({
     cfg: config, jup, executor, portfolio, risk, strategy, controls, journal,
     hub: discovery.hub, bundles: discovery.bundles, earlyBlocks: discovery.earlyBlocks,
@@ -187,6 +201,9 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       if (checks.size > 50) checks.clear();
       if (r.stoppedAt !== 'error') checks.set(mint, res); // a failed check (timeout, API down) can be retried at once
       return res;
+    },
+    paperProof() {
+      return { ...proofNow(), required: gated };
     },
     lab() {
       const key = JSON.stringify([exitParamsOf(config), config.safety.minTokenAgeMinutes, config.risk.positionSizeSol]);

@@ -189,7 +189,7 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 
 ## Going live
 
-Only do this after the go-live checklist on the dashboard has been green for a while in paper mode.
+Only do this after the go-live checklist on the dashboard has been green for a while in paper mode. The bot enforces part of this: in live mode it opens no new positions until its most recent 30 days of paper trading pass the six trading checks (`LIVE_REQUIRE_PAPER_PROOF = "true"` by default; the Insights tab shows the hold). Exits always run. Read [RESEARCH.md](RESEARCH.md) first: no strategy tested there made money after costs.
 
 **Plan requirement:** live trading on Cloudflare needs the Workers Paid plan (set `CLOUDFLARE_PLAN = "paid"`). Confirming one swap takes more outbound requests than the Free plan's 50 per run, and a swap cut off half way could land on-chain without the bot recording it, so live mode refuses to start on Free. The Node runner (`npm start` on your own machine or server) is the free alternative for live trading.
 

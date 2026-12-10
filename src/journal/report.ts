@@ -68,22 +68,48 @@ export const READINESS = {
   maxPassedRugRatePct: 10,
 };
 
-function readiness(t: TradeStats, shadow: Report['shadow']): Report['readiness'] {
+/** The go-live checks that judge the trading itself (the rest judge the filters). Live mode requires these on paper. */
+function tradeChecks(t: TradeStats): ReadinessCheck[] {
   const R = READINESS;
-  const p = shadow.passed, r = shadow.rejected;
-  const checks: ReadinessCheck[] = [
+  return [
     { id: 'sample_size', ok: t.closed >= R.minTrades, detail: `${t.closed}/${R.minTrades} closed trades` },
     { id: 'time_span', ok: t.spanDays >= R.minSpanDays, detail: `${t.spanDays.toFixed(1)}/${R.minSpanDays} days of trading (different market regimes)` },
     { id: 'net_profit', ok: t.pnlSol > 0, detail: `PnL ${t.pnlSol} SOL after fees and paper slippage` },
     { id: 'profit_factor', ok: (t.profitFactor ?? (t.closed > 0 && t.pnlSol > 0 ? Infinity : 0)) >= R.minProfitFactor, detail: `profit factor ${t.profitFactor ?? 'n/a'} (need >= ${R.minProfitFactor})` },
     { id: 'not_one_lucky_trade', ok: t.pnlExBestSol > 0, detail: `PnL without the best trade ${t.pnlExBestSol} SOL` },
     { id: 'drawdown', ok: t.pnlSol > 0 && t.maxDrawdownSol <= t.pnlSol, detail: `max drawdown ${t.maxDrawdownSol} SOL vs PnL ${t.pnlSol} SOL (need PnL >= drawdown)` },
+  ];
+}
+
+function readiness(t: TradeStats, shadow: Report['shadow']): Report['readiness'] {
+  const R = READINESS;
+  const p = shadow.passed, r = shadow.rejected;
+  const checks: ReadinessCheck[] = [
+    ...tradeChecks(t),
     { id: 'passed_tokens_rarely_rug', ok: p.settled >= R.minSettledShadow && p.rugRatePct <= R.maxPassedRugRatePct,
       detail: `${p.rugRatePct}% of ${p.settled} settled passed tokens rugged (need <= ${R.maxPassedRugRatePct}% over >= ${R.minSettledShadow})` },
     { id: 'filters_beat_baseline', ok: p.settled > 0 && r.settled > 0 && p.rugRatePct < r.rugRatePct,
       detail: `rug rate passed ${p.rugRatePct}% vs rejected ${r.rugRatePct}%` },
   ];
   return { ready: checks.every((c) => c.ok), checks };
+}
+
+export interface PaperProof { ok: boolean; passed: number; total: number; checks: ReadinessCheck[]; summary: string }
+
+/**
+ * Has paper trading proven the strategy? The trading checks of the go-live checklist, on the most recent 30 days of
+ * paper trading. Live mode opens nothing until this passes (LIVE_REQUIRE_PAPER_PROOF). The window ends at the last
+ * paper trade, not now: paper stops when live starts, and a proof must not quietly expire a month into live trading.
+ */
+export function paperProof(sql: Sql, now = Date.now()): PaperProof {
+  const last = sql.get<{ at: number | null }>("SELECT MAX(closed_at) AS at FROM positions WHERE mode = 'paper' AND status = 'closed'")?.at ?? now;
+  const checks = tradeChecks(tradeStats(sql, 'paper', Math.min(now, last) - 30 * 86_400_000).trades);
+  const failing = checks.filter((c) => !c.ok);
+  return {
+    ok: failing.length === 0, passed: checks.length - failing.length, total: checks.length, checks,
+    summary: failing.length === 0 ? 'paper trading proved the strategy'
+      : `paper trading has not proven the strategy yet (${checks.length - failing.length}/${checks.length} checks; next: ${failing[0]!.id.replace(/_/g, ' ')}, ${failing[0]!.detail})`,
+  };
 }
 
 const median = (xs: number[]) => {
@@ -111,8 +137,8 @@ function shadowGroup(rows: OutRow[]): ShadowGroup {
 }
 
 /** Performance + filter-quality report from the journal. Pure SQL reads, cheap enough for every dashboard load. */
-export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 30 * 24 * 3_600_000): Report {
-  const since = now - sinceMs;
+/** Closed-trade statistics for one mode since a time. */
+function tradeStats(sql: Sql, mode: string, since: number): { trades: TradeStats } {
   const closed = sql.all<{ cost_sol: number; pnl_sol: number; opened_at: number; closed_at: number; exit_reason: string }>(
     "SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?", mode, since);
   closed.sort((a, b) => a.closed_at - b.closed_at);
@@ -130,6 +156,28 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
     byReason.set(key, e);
   }
 
+  const trades: TradeStats = {
+    closed: closed.length,
+    wins: closed.filter((t) => t.pnl_sol > 0).length,
+    winRatePct: pct(closed.filter((t) => t.pnl_sol > 0).length, closed.length),
+    pnlSol: +closed.reduce((s, t) => s + t.pnl_sol, 0).toFixed(4),
+    avgPnlPct: closed.length ? +(pnlPcts.reduce((a, b) => a + b, 0) / closed.length).toFixed(1) : 0,
+    medianPnlPct: +(median(pnlPcts) ?? 0).toFixed(1),
+    profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
+    bestPct: pnlPcts.length ? +Math.max(...pnlPcts).toFixed(1) : null,
+    worstPct: pnlPcts.length ? +Math.min(...pnlPcts).toFixed(1) : null,
+    avgHoldMinutes: closed.length ? Math.round(closed.reduce((s, t) => s + (t.closed_at - t.opened_at), 0) / closed.length / 60_000) : 0,
+    byExitReason: [...byReason].map(([reason, v]) => ({ reason, n: v.n, pnlSol: +v.pnlSol.toFixed(4) })).sort((a, b) => b.n - a.n),
+    maxDrawdownSol: +maxDd.toFixed(4),
+    pnlExBestSol: closed.length ? +(cum - best).toFixed(4) : 0,
+    spanDays: closed.length ? +((closed[closed.length - 1]!.closed_at - closed[0]!.opened_at) / 86_400_000).toFixed(2) : 0,
+  };
+  return { trades };
+}
+
+export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 30 * 24 * 3_600_000): Report {
+  const since = now - sinceMs;
+  const { trades } = tradeStats(sql, mode, since);
   const open = sql.all<{ cost_sol: number; tokens_bought: string; tokens_held: string; last_value_sol: number }>(
     "SELECT cost_sol, tokens_bought, tokens_held, last_value_sol FROM positions WHERE mode = ? AND status = 'open'", mode);
 
@@ -151,22 +199,6 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
   const s24 = sql.get<{ total: number; passed: number | null }>(
     'SELECT COUNT(DISTINCT mint) AS total, COUNT(DISTINCT CASE WHEN safe = 1 THEN mint END) AS passed FROM screenings WHERE at >= ?', now - 24 * 3_600_000);
 
-  const trades: TradeStats = {
-    closed: closed.length,
-    wins: closed.filter((t) => t.pnl_sol > 0).length,
-    winRatePct: pct(closed.filter((t) => t.pnl_sol > 0).length, closed.length),
-    pnlSol: +closed.reduce((s, t) => s + t.pnl_sol, 0).toFixed(4),
-    avgPnlPct: closed.length ? +(pnlPcts.reduce((a, b) => a + b, 0) / closed.length).toFixed(1) : 0,
-    medianPnlPct: +(median(pnlPcts) ?? 0).toFixed(1),
-    profitFactor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : null,
-    bestPct: pnlPcts.length ? +Math.max(...pnlPcts).toFixed(1) : null,
-    worstPct: pnlPcts.length ? +Math.min(...pnlPcts).toFixed(1) : null,
-    avgHoldMinutes: closed.length ? Math.round(closed.reduce((s, t) => s + (t.closed_at - t.opened_at), 0) / closed.length / 60_000) : 0,
-    byExitReason: [...byReason].map(([reason, v]) => ({ reason, n: v.n, pnlSol: +v.pnlSol.toFixed(4) })).sort((a, b) => b.n - a.n),
-    maxDrawdownSol: +maxDd.toFixed(4),
-    pnlExBestSol: closed.length ? +(cum - best).toFixed(4) : 0,
-    spanDays: closed.length ? +((closed[closed.length - 1]!.closed_at - closed[0]!.opened_at) / 86_400_000).toFixed(2) : 0,
-  };
   const shadow = {
     passed: shadowGroup(outcomes.filter((o) => o.verdict === 'pass')),
     rejected: shadowGroup(rejected),

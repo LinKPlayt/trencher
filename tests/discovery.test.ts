@@ -110,6 +110,23 @@ describe('Watchlist', () => {
     expect(w.recordCheck('Old', [], 73 * 60 * MIN)).toBe('dropped');
   });
 
+  it('a graduation gives a token dropped on its bonding curve a fresh start, but never a rugged or failed one', () => {
+    const w = new Watchlist({ ...opts, maxChecks: 1 });
+    for (const m of ['Slow', 'Bad', 'Rug']) w.ingest(ev('listing', m, 0)); // e.g. a paid DexScreener profile while on the curve
+    w.recordCheck('Slow', [{ id: 'min_liquidity', pass: false, severity: 'hard', reason: '' }], MIN);
+    w.recordCheck('Bad', [{ id: 'mint_authority', pass: false, severity: 'hard', reason: '' }], MIN);
+    w.drop('Rug', 'rugged (rug feed)');
+    for (const m of ['Slow', 'Bad', 'Rug']) expect(w.get(m)!.state).toBe('dropped');
+    for (const m of ['Slow', 'Bad', 'Rug']) w.ingest(ev('graduation', m, 60 * MIN));
+    expect(w.get('Slow')).toMatchObject({ state: 'queued', checks: 0, nextCheckAt: 60 * MIN + opts.minAgeMs });
+    expect(w.get('Bad')!.state).toBe('dropped');
+    expect(w.get('Rug')!.state).toBe('dropped');
+    // A repeated graduation event doesn't revive it again once it has been judged as a pool.
+    w.recordCheck('Slow', [{ id: 'min_liquidity', pass: false, severity: 'hard', reason: '' }], 80 * MIN);
+    w.ingest(ev('graduation', 'Slow', 60 * MIN));
+    expect(w.get('Slow')!.state).toBe('dropped');
+  });
+
   it('evicts oldest non-queued entries when full', () => {
     const w = new Watchlist({ ...opts, maxEntries: 3 });
     w.ingest(ev('listing', 'Q', 0));

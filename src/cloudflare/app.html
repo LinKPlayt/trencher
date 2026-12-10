@@ -354,7 +354,7 @@
 
     <section id="tab-insights" class="tab" hidden>
       <div class="card"><h2>Go-live checklist <span id="readyPill" class="right"></span></h2><div id="checklist"></div>
-        <p class="muted" style="font-size: 13px; margin: 10px 0 0">From the last 30 days. Don't fund a live wallet until every row passes, then start small.</p></div>
+        <p class="muted" style="font-size: 13px; margin: 10px 0 0">From the last 30 days. Don't fund a live wallet until every row passes, then start small. In live mode the bot buys nothing until the six trading checks pass on its paper record (LIVE_REQUIRE_PAPER_PROOF); sells always run.</p></div>
       <div class="card" id="labCard"><h2>Strategy lab</h2>
         <p class="muted" style="font-size: 13px; margin: -4px 0 8px">Your exit rules replayed on every recent token that passed the filters, with paper costs. It tunes on older tokens and only suggests a change that also wins on the newest ones.</p>
         <div id="lab"><div class="skeleton" style="height: 120px"></div></div></div>
@@ -679,6 +679,8 @@
     $('readyBar').style.width = (ok / rd.checks.length) * 100 + '%';
     const next = rd.checks.find((x) => !x.ok);
     $('readyText').textContent = rd.ready ? 'All checks pass. Live trading is justified at the smallest size.' : 'Next: ' + next.id.replace(/_/g, ' ') + ' (' + next.detail + ')';
+    const pp = d.paperProof;
+    if (d.mode === 'live' && pp && pp.required && !pp.ok) $('readyText').textContent = 'Live buying is on hold until the paper record passes ' + pp.total + ' trading checks (' + pp.passed + ' so far). Sells still run.';
 
     // Stats
     $('stats').replaceChildren(

@@ -267,6 +267,19 @@ export class Portfolio {
     return { count, lastClosedAt: rows[0]?.closed_at };
   }
 
+  /**
+   * Why this token may not be bought again, from the trade history (survives restarts and watchlist eviction):
+   * its last trade lost money (never again), or it closed less than `cooldownMs` ago. Undefined = allowed.
+   */
+  reentryBlock(mint: string, cooldownMs: number, now = Date.now()): string | undefined {
+    const last = this.sql.get<{ pnl_sol: number; closed_at: number }>(
+      "SELECT pnl_sol, closed_at FROM positions WHERE mode = ? AND mint = ? AND status = 'closed' ORDER BY closed_at DESC LIMIT 1", this.mode, mint);
+    if (!last) return undefined;
+    if (last.pnl_sol < 0) return 'sold at a loss before';
+    if (now - last.closed_at < cooldownMs) return 're-entry cooldown';
+    return undefined;
+  }
+
   /** Cost basis still at risk in open positions. */
   exposureSol(): number {
     return this.open_.reduce((s, p) => s + remainingCost(p), 0);

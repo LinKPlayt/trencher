@@ -36,7 +36,9 @@ pump.fun creates about 50k tokens a day, and almost all of them die on the bondi
 - Only survivors get the expensive RugCheck and Jupiter checks, capped at `MAX_SCREENS_PER_TICK`.
 - **Permanent failures** drop the token: rugged, active mint or freeze authority, dangerous Token-2022 extensions, serial creator.
 - **Transient failures** reschedule it with backoff: 2 → 4 → 8 → … → 30 min, up to 12 checks or `MAX_TOKEN_AGE_HOURS`.
-- After a position closes, the token is re-queued after a 6 h cooldown.
+- **Drained pools** are dropped: past the minimum age with measured liquidity under a quarter of `MIN_LIQUIDITY_USD`. The median graduated token is at 0.17x after 90 minutes and does not come back ([RESEARCH.md](RESEARCH.md)).
+- A token dropped while still on its bonding curve (out of checks, too old or thin) gets a fresh start if it later graduates: the new pool is a different market. Rugged tokens, permanent failures and tokens already traded stay dropped.
+- After a position closes in profit, the token is re-queued after a 6 h cooldown. A token sold at a loss is never screened or bought again, even if it is rediscovered after the watchlist forgot it.
 
 ## Creator reputation
 

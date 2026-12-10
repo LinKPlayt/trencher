@@ -61,6 +61,12 @@ export interface EngineDeps {
 const REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
 /** Max watchlist entries pre-screened per tick (one batched DexScreener call per 30). */
 const PRESCREEN_PER_TICK = 30;
+/**
+ * A pool past the minimum age whose liquidity is below this share of MIN_LIQUIDITY_USD is dropped for good. Research on
+ * 2,368 pump.fun graduations (docs/RESEARCH.md): the median token is at 0.2x its graduation price after 90 minutes and
+ * 0.06x after a day; a pool that has drained this far does not come back, so re-checking it only wastes slots.
+ */
+const DEAD_POOL_LIQUIDITY_SHARE = 0.25;
 const STATUS_EVERY_TICKS = 20;
 const OUTCOMES_EVERY_TICKS = 4;
 const RECONCILE_EVERY_TICKS = 20;
@@ -278,7 +284,15 @@ export class Engine {
    */
   private async findCandidates(maxScreens = this.d.cfg.discovery.maxScreensPerTick): Promise<ScreenResult[]> {
     const { watchlist } = this.d.hub;
-    const due = watchlist.due(Date.now(), PRESCREEN_PER_TICK).filter((e) => !this.d.portfolio.holds(e.mint));
+    const due = watchlist.due(Date.now(), PRESCREEN_PER_TICK).filter((e) => {
+      if (this.d.portfolio.holds(e.mint)) return false;
+      // The watchlist forgets (eviction, restarts); the trade history doesn't. A token rediscovered after being sold
+      // at a loss must not be screened (16 requests) and bought again.
+      const blocked = this.d.portfolio.reentryBlock(e.mint, REENTRY_COOLDOWN_MS);
+      if (blocked === 'sold at a loss before') { watchlist.drop(e.mint, blocked); return false; }
+      if (blocked) { watchlist.deferUntil(e.mint, Date.now() + 30 * 60_000, blocked); return false; }
+      return true;
+    });
     if (due.length === 0 || !this.budgetOk(1 + ENTRY_RESERVE)) return [];
 
     const pairs = await this.fetchPairs(due.map((e) => e.mint));
@@ -295,6 +309,14 @@ export class Engine {
       const minAgeMs = this.d.cfg.safety.minTokenAgeMinutes * 60_000;
       if (hard.length === 1 && hard[0]!.id === 'token_age' && created && Date.now() - created < minAgeMs) {
         watchlist.deferUntil(entry.mint, created + minAgeMs + 30_000, `token_age: ${hard[0]!.reason}`);
+        continue;
+      }
+      const liq = pre.market?.liquidityUsd;
+      // DexScreener reports 0 when it doesn't know (often for bonding curves): only a measured, drained AMM pool counts.
+      const drained = liq !== undefined && liq > 0 && liq < this.d.cfg.safety.minLiquidityUsd * DEAD_POOL_LIQUIDITY_SHARE && pre.market?.dexId !== 'pumpfun';
+      if (drained && created && Date.now() - created >= minAgeMs) {
+        watchlist.drop(entry.mint, `dead pool: liquidity $${Math.round(liq)}`);
+        log.debug(`drop ${snap.symbol}: dead pool (liquidity $${Math.round(liq)})`, { mint: entry.mint });
         continue;
       }
       const state = watchlist.recordCheck(entry.mint, failures(v));

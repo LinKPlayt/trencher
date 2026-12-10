@@ -111,7 +111,7 @@ Read it with `npm run report` (`--days=7`, `--json`), or on the dashboard.
 
 ## Go-live checklist
 
-The report ends with an advisory checklist. Nothing enforces it, but don't fund a live wallet until every row passes:
+The report ends with a checklist. Don't fund a live wallet until every row passes. In live mode the first six rows are enforced on the most recent 30 days of **paper** trading (the window ends at the last paper trade, so the proof does not expire once live) (`LIVE_REQUIRE_PAPER_PROOF`, on by default): the bot opens no new live positions until they pass, and the app says how many pass so far. Sells, stops and emergency exits always run. Set it to `false` only if you accept trading a strategy that has not shown it works.
 
 | Check | Requirement |
 |-------|-------------|
@@ -146,6 +146,8 @@ What public research and this bot's own journal say, and what changed because of
 - **Very few tokens make it.** Under 1-2% of pump.fun launches graduate ([Crypto Briefing](https://cryptobriefing.com/pump-fun-token-survival-rate-study/), [DEXTools](https://www.dextools.io/news/pump-fun-graduation-collapse-solana-fees-2026)). Buying is the exception, so a strict entry is cheap.
 - **Exits are where the edge is, and nobody has a proven rule.** Practitioner guides converge on taking the stake out early (around 2x) and trailing the rest ([DEXTools](https://www.dextools.io/tutorials/memecoin-trading-strategy-take-profits), [MadeOnSol](https://madeonsol.com/blog/solana-memecoin-exit-strategy-guide)); the one public grid-search backtest found the right entry/exit pair matters more than either alone ([backtest](https://ketchupjl.github.io/backtesting)). **Change:** instead of guessing, the Strategy lab tunes the exits on this bot's own recorded paths and only suggests what holds up out of sample.
 - **Chasing candles and dead pools lose to costs.** **Change:** momentum-v2's pullback / spike / thin-trading rules above.
+
+- **Offline research found no strategy that beats costs.** 3,043 pump.fun graduations over three weeks, 476 hand-written entry rules with 6 exit styles, and learned models tested walk-forward: nothing made money on data it was not built on. The median graduated token is at 0.17x after 90 minutes and 0.06x after a day ([docs/RESEARCH.md](RESEARCH.md)). **Change:** live mode waits for paper proof, pools that have drained (liquidity under a quarter of `MIN_LIQUIDITY_USD` past the minimum age) are dropped from the watchlist for good, tokens sold at a loss are never bought again, and turnover (1h volume ÷ market cap) is a feature of the adaptive model.
 
 ## Tuning loop
 

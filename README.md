@@ -11,7 +11,7 @@ It runs locally under Node, or fully on **Cloudflare**: a Worker plus a Durable 
 
 > **Status:** feature-complete for paper trading, with live execution behind explicit guard rails. **Default is paper mode:** real market data and real Jupiter quotes, simulated fills.
 
-> ⚠️ Meme coins are extremely high risk, and no filter or strategy guarantees profit. Most of these tokens go to zero. Run in paper mode until the go-live checklist passes, then use a dedicated wallet holding only money you can afford to lose.
+> ⚠️ Meme coins are extremely high risk, and no filter or strategy guarantees profit. Most of these tokens go to zero. A study of 3,043 pump.fun graduations found no entry rule or model that made money out of sample after costs ([docs/RESEARCH.md](docs/RESEARCH.md)). Run in paper mode until the go-live checklist passes; live mode buys nothing until it does. Then use a dedicated wallet holding only money you can afford to lose.
 
 ## Quick start (local)
 
@@ -67,7 +67,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 1. **Discovery** happens in real time: pump.fun launches and graduations (PumpPortal, and on-chain log decoding on Node), DexScreener listings, and RugCheck's live rug feed. See [docs/DISCOVERY.md](docs/DISCOVERY.md).
 2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck plus an independent GoPlus security check, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
 3. **Strategy:** `momentum-v2` (rules) or `adaptive-v1` (a small model trained on what screened tokens did afterwards, with a written reason per decision) chooses among filter survivors only. Neither can override a failed filter.
-4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch.
+4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch. In live mode it also holds back new entries until the paper record passes the go-live checklist's trading checks.
 5. **On-chain pre-buy check:** reads the mint account directly from the chain right before the swap.
 6. **Executor:**
    - `paper` simulates fills from live Jupiter quotes, minus an extra slippage haircut.
@@ -102,7 +102,8 @@ src/
   cloudflare/            Worker, Durable Object trader, DO SQLite adapter, iPhone web app (HTML, manifest, service worker, icons)
   cli/                   check, scan, watch, report, ctl, wallet:new
 tests/                   offline unit tests
-docs/                    deploy guide, strategy & measurement, filters, discovery, bundles, roadmap
+research/                offline strategy research scripts (not part of the app; see research/README.md)
+docs/                    deploy guide, strategy & measurement, research results, filters, discovery, bundles, roadmap
 ```
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is done and what is next.

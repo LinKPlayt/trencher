@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -225,5 +225,9 @@ export const MIGRATIONS: Record<number, string> = {
   10: `
     -- The token sheet reads a token's decisions by mint: without this it scanned 30 days of decisions every time.
     CREATE INDEX IF NOT EXISTS decisions_mint ON decisions(mint, at);
+  `,
+  11: `
+    -- "Never re-buy a loser" is checked against the trade history by mint before every screening.
+    CREATE INDEX IF NOT EXISTS positions_mint ON positions(mint, closed_at);
   `,
 };

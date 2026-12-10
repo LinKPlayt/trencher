@@ -197,3 +197,34 @@ describe('RiskManager: exits', () => {
     expect(() => parseTakeProfitLevels('50:2', 0)).toThrow();
   });
 });
+
+describe('live entries wait for paper proof', () => {
+  it('blocks new entries until the paper record passes the trading checks, then allows them', async () => {
+    const { openDb } = await import('../src/store/db.js');
+    const { Portfolio } = await import('../src/portfolio/portfolio.js');
+    const { RiskManager } = await import('../src/risk/riskManager.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { paperProof } = await import('../src/journal/report.js');
+    const db = openDb(':memory:');
+    const cfg = loadConfig({});
+    const live = new Portfolio(db, 'live', 1);
+    const gate = () => { const p = paperProof(db); return { ok: p.ok, reason: p.summary }; };
+    const risk = new RiskManager(cfg.risk, undefined, gate);
+    expect(risk.canOpen(live).ok).toBe(false);
+    expect(risk.canOpen(live).reason).toMatch(/paper trading has not proven the strategy yet \(0\/6 checks; next: sample size/);
+    // 45 paper trades over 9 days, mostly winners, no single trade carrying the result.
+    const paper = new Portfolio(db, 'paper', 10);
+    const t0 = Date.now() - 9 * 86_400_000;
+    for (let i = 0; i < 45; i++) {
+      const at = t0 + i * 4 * 3_600_000;
+      paper.open({ mint: `M${i}`, symbol: `M${i}`, tokensRaw: 1000n, costSol: 0.1, openedAt: at });
+      paper.close(`M${i}`, i % 3 === 0 ? 0.08 : 0.13, 'test', { at: at + 3_600_000 });
+    }
+    expect(paperProof(db).ok).toBe(true);
+    expect(risk.canOpen(live).ok).toBe(true);
+    // Going live stops paper trading: the proof must not expire a month later.
+    expect(paperProof(db, Date.now() + 60 * 86_400_000).ok).toBe(true);
+    // Paper results never count as live ones, and the live gate never touches exits.
+    expect(live.closedTrades().length).toBe(0);
+  });
+});

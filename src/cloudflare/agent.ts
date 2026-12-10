@@ -178,6 +178,7 @@ export class TraderAgent {
       positions: positions.map((p) => ({ ...p, marks: marks[p.id] ?? [] })),
       trades: app.portfolio.closedTrades(30),
       report: buildReport(this.sql, app.config.mode, Date.now(), 30 * 86_400_000),
+      paperProof: app.paperProof(),
       equity: app.history.equity(app.config.mode, rangeMs(range)),
       discovery: app.discovery.hub.stats(),
       rpc: app.discovery.rpc.health(),

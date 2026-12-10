@@ -128,6 +128,12 @@ const schema = z.object({
   LIVE_MAX_TRADE_SOL: num(0.05),
   LIVE_MAX_DAILY_SPEND_SOL: num(0.5),
   PRIORITY_FEE_MAX_LAMPORTS: num(1_000_000),
+  /**
+   * Live mode opens no position until paper trading on this same database has passed the trading checks of the
+   * go-live checklist (enough trades over enough days, net profit, profit factor, not one lucky trade, drawdown).
+   * Exits always run. Turning this off means trading real money on an unproven strategy.
+   */
+  LIVE_REQUIRE_PAPER_PROOF: bool(true),
 
   // ---- Alerts ----
   ALERT_WEBHOOK_URL: z.string().url().optional(),
@@ -187,6 +193,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       maxTradeSol: p.LIVE_MAX_TRADE_SOL,
       maxDailySpendSol: p.LIVE_MAX_DAILY_SPEND_SOL,
       priorityFeeMaxLamports: p.PRIORITY_FEE_MAX_LAMPORTS,
+      requirePaperProof: p.LIVE_REQUIRE_PAPER_PROOF,
     },
     risk: {
       positionSizeSol: p.POSITION_SIZE_SOL,

@@ -50,6 +50,12 @@ export const PERMANENT_FAILURES = new Set([
   'creator_rugs', 'rug_feed', 'funding_cluster',
 ]);
 
+/**
+ * Drop reasons a graduation overrides: the token gets a new AMM pool, so being thin, slow or past its checks on the
+ * bonding curve says nothing about it any more. Rugs, permanent filter failures and our own trades stay dropped.
+ */
+const REVIVED_BY_GRADUATION = /^(max checks|too old|dead pool)/;
+
 const BACKOFF_BASE_MS = 2 * 60_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
 
@@ -102,7 +108,11 @@ export class Watchlist {
     entry.pool ??= e.pool;
     if (e.devWallets?.length) entry.devWallets = [...new Set([...(entry.devWallets ?? []), ...e.devWallets])];
     if (entry.platform === 'dexscreener' && e.platform !== 'dexscreener') entry.platform = e.platform;
-    if (entry.state === 'dropped') return { entry, isNew };
+    if (entry.state === 'dropped') {
+      if (!(e.kind === 'graduation' && entry.graduatedAt === undefined && REVIVED_BY_GRADUATION.test(entry.lastReason ?? ''))) return { entry, isNew };
+      entry.state = 'curve';
+      entry.checks = 0;
+    }
 
     // Only the FIRST sighting of each kind schedules a check. Repeats (a second source, a poller that
     // forgot what it saw after a restart) must not reset the backoff, or the same token gets re-screened

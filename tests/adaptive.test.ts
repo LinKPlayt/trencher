@@ -81,6 +81,16 @@ describe('adaptive (self-learning) strategy', () => {
     // The trained model is stored and reloaded after a restart, without retraining.
     const again = new AdaptiveStrategy(db, { minSamples: 60 });
     expect(again.status()).toMatchObject({ ready: true, samples: 400 });
+
+    // A model saved by an older version (one feature fewer) is ignored, not used with misaligned weights.
+    const saved = JSON.parse(db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'adaptive.model'")!.value);
+    saved.weights.pop(); saved.mean.pop(); saved.std.pop();
+    db.run("UPDATE kv SET value = ? WHERE key = 'adaptive.model'", JSON.stringify(saved));
+    const old = new AdaptiveStrategy(db, { minSamples: 60 });
+    expect(old.status().ready).toBe(false);
+    const ds2 = await old.decide([candidate('STRONG', 400, 80)], ctx); // retrains on its first decision
+    expect(ds2[0]!.rationale).toMatch(/win chance/);
+    expect(old.status().ready).toBe(true);
   });
 
   it('stays on the rules when its accuracy on recent tokens is no better than chance', async () => {
