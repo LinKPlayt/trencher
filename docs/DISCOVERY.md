@@ -22,6 +22,11 @@ Trencher learns about tokens from several independent sources at once, de-duplic
 
 The decoders are tested against real mainnet transactions in `tests/fixtures/`.
 
+The graduation play ([STRATEGY.md](STRATEGY.md#the-graduation-play)) has its own feed: Jupiter's free token data API
+(`datapi.jup.ag`), polled every full loop for pump.fun curves between 78% and 99.5% sold that traded in the last 5
+minutes, and for the graduation time of curves it holds. It doesn't use the watchlist, so it keeps working while
+PumpPortal or the chain stream is down; a migration event from them is only a second source for the exit.
+
 ## Why we wait for graduation by default
 
 pump.fun creates about 50k tokens a day, and almost all of them die on the bonding curve. While a token is on the curve, the dev can't pull liquidity, but holder and price data change very quickly. **Graduation** (the curve fills, about 85 SOL, and migrates to an AMM pool) is the first point where the token has real, measurable liquidity. So by default:

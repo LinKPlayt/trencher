@@ -1356,6 +1356,10 @@
       el('div', {}, el('b', {}, String(t.closed)), 'plays closed'),
       el('div', {}, el('b', { class: t.closed ? (t.pnlSol >= 0 ? 'good' : 'bad') : '' }, t.closed ? signed(t.pnlSol, 3) : '–'), 'SOL, 30 days'),
       el('div', {}, el('b', {}, t.closed ? signed(t.avgPnlPct, 1, '%') : '–'), 'avg per play'))];
+    const notes = [];
+    if (g.nonStandard) notes.push(g.nonStandard + ' skipped: not on the standard pump.fun curve');
+    if (g.saturated) notes.push('Jupiter\'s list was full on the last scan, so a crossing may be seen late');
+    if (notes.length) kids.push(el('div', { class: 'sub', style: 'margin-top: 8px' }, notes.join(' · ')));
     if (g.lastError) kids.push(el('div', { class: 'sub', style: 'margin-top: 8px' }, 'Last scan failed: ' + g.lastError));
     $('gradFacts').replaceChildren(...kids);
   }
