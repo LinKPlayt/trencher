@@ -52,6 +52,30 @@ const ROUND_TRIP_FEES = 0.03;
 /** Jupiter returns at most 30 tokens per list: a full list may hide some. */
 const LIST_CAP = 30;
 
+// The standard pump.fun curve (SOL-quoted, 1 billion tokens): price in SOL per whole token for a share sold, and back.
+const K = 30 * 1.073e9, V0 = 1.073e9, SALE = 793.1e6, SUPPLY = 1e9;
+/** Share of the standard curve sold (0-100) at a price in SOL per whole token. */
+export function curvePctAtPrice(priceSol: number): number {
+  return priceSol > 0 ? ((V0 - Math.sqrt(K / priceSol)) / SALE) * 100 : -Infinity;
+}
+/** Allowed gap between Jupiter's progress and the progress its market cap implies on the standard curve. */
+const CURVE_MISMATCH_PCT = 5;
+
+/**
+ * Why a token is not on the standard curve the play was tested on, or undefined. Another design (more supply, other
+ * reserves) prices differently: a "90%" there is not worth 1.65x at completion, and Jupiter often has no route for it.
+ */
+export function nonStandardCurve(t: CurveToken, solUsd?: number): string | undefined {
+  if (t.totalSupply !== undefined && t.totalSupply > SUPPLY * 1.001) return `supply ${(t.totalSupply / 1e9).toFixed(2)}B, not a standard 1B curve`;
+  if (solUsd && t.mcapUsd && t.mcapUsd > 0) {
+    const implied = curvePctAtPrice(t.mcapUsd / solUsd / (t.circSupply || t.totalSupply || SUPPLY));
+    if (!(Math.abs(implied - t.progressPct) <= CURVE_MISMATCH_PCT)) {
+      return `market cap implies ${Number.isFinite(implied) ? implied.toFixed(0) : '?'}% of a standard curve, not ${t.progressPct.toFixed(0)}%`;
+    }
+  }
+  return undefined;
+}
+
 interface Seen { below?: number; above?: number; lastAt: number; acted?: boolean }
 
 export interface GraduationPick { token: CurveToken; rationale: string }
@@ -64,12 +88,17 @@ export class GraduationPlay {
   polls = 0;
   /** Crossings seen (bought or not) since start. */
   signals = 0;
+  /** Crossings ignored because the token is not on the standard curve. */
+  nonStandard = 0;
   saturated = false;
 
   constructor(public readonly cfg: GraduationConfig, private deps: GraduationDeps) {}
 
-  /** Polls Jupiter (2 requests) and returns tokens that just crossed the entry level, furthest along first. */
-  async scan(now = Date.now()): Promise<GraduationPick[]> {
+  /**
+   * Polls Jupiter (2 requests) and returns tokens that just crossed the entry level, furthest along first.
+   * `solUsd` lets it check a token's market cap against the standard curve.
+   */
+  async scan(now = Date.now(), solUsd?: number): Promise<GraduationPick[]> {
     const c = this.cfg;
     let above: CurveToken[], below: CurveToken[];
     try {
@@ -103,6 +132,7 @@ export class GraduationPlay {
       const recentBelow = s?.below !== undefined && now - s.below <= BELOW_MS;
       const young = now - t.createdAt <= YOUNG_MS;
       if (!recentBelow && !young && !covered) continue;
+      if (nonStandardCurve(t, solUsd)) { this.nonStandard++; continue; }
       this.signals++;
       const ageMin = Math.max(0, (now - t.createdAt) / 60_000);
       picks.push({
@@ -141,7 +171,7 @@ export class GraduationPlay {
 
   info(now = Date.now()) {
     return {
-      ...this.cfg, lastPollAt: this.lastPollAt || null, polls: this.polls, signals: this.signals, watching: this.seen.size,
+      ...this.cfg, lastPollAt: this.lastPollAt || null, polls: this.polls, signals: this.signals, nonStandard: this.nonStandard, watching: this.seen.size,
       scanning: this.lastPollAt > 0 && now - this.lastPollAt < GAP_MS, saturated: this.saturated, lastError: this.lastError ?? null,
     };
   }

@@ -20,6 +20,9 @@ export interface CurveToken {
   mcapUsd?: number;
   holders?: number;
   imageUrl?: string;
+  /** Whole tokens. A standard pump.fun curve mints 1 billion; other curve designs (e.g. 2 billion) price differently. */
+  totalSupply?: number;
+  circSupply?: number;
 }
 
 export interface CurveStatus {
@@ -36,7 +39,7 @@ const time = (v: unknown) => {
 
 interface RawPool {
   id?: string; dex?: string; quoteAsset?: string; createdAt?: string; bondingCurve?: number;
-  baseAsset?: { id?: string; symbol?: string; name?: string; icon?: string; mcap?: number; holderCount?: number; graduatedAt?: string; createdAt?: string };
+  baseAsset?: { id?: string; symbol?: string; name?: string; icon?: string; mcap?: number; holderCount?: number; graduatedAt?: string; createdAt?: string; totalSupply?: number; circSupply?: number };
 }
 
 export function parsePools(pools: unknown): CurveToken[] {
@@ -52,6 +55,7 @@ export function parsePools(pools: unknown): CurveToken[] {
       progressPct: progress, quoteMint: String(p.quoteAsset ?? ''), createdAt,
       graduatedAt: time(b.graduatedAt), mcapUsd: num(b.mcap), holders: num(b.holderCount),
       imageUrl: typeof b.icon === 'string' && b.icon.startsWith('https://') ? b.icon : undefined,
+      totalSupply: num(b.totalSupply), circSupply: num(b.circSupply),
     });
   }
   return out;

@@ -100,6 +100,24 @@ describe('Round 3 fixes', () => {
     [a, restarted, old].forEach((x) => x.engine.stop());
   });
 
+  it('switches the graduation play from the app, remembers it, and applies its settings at once', async () => {
+    const { createApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { openDb } = await import('../src/store/db.js');
+    const db = openDb(':memory:');
+    const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
+    expect(a.graduationInfo()).toMatchObject({ enabled: false, entryPct: 90, signals24h: { bought: 0, skipped: 0 }, trades: { closed: 0 } });
+    expect(a.setGraduation(true).enabled).toBe(true);
+    a.overrides.update({ gradEntryPct: 92, gradMaxOpen: 3 });
+    expect(a.graduation.cfg).toMatchObject({ enabled: true, entryPct: 92, maxOpen: 3 });
+    expect(() => a.overrides.update({ gradEntryPct: 70 })).toThrow(/between 80 and 97/);
+    // Paper fills take extra slippage: the curve stop allows for it.
+    expect(a.graduation.cfg.feeAllowance).toBeCloseTo(0.067);
+    const restarted = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', GRADUATION_PLAY: 'false' }), db);
+    expect(restarted.graduation.cfg).toMatchObject({ enabled: true, entryPct: 92 }); // the app's choice wins over the env
+    [a, restarted].forEach((x) => x.engine.stop());
+  });
+
   it('refuses live trading on the Workers Free plan (a swap needs more requests than one run allows)', async () => {
     const { createApp } = await import('../src/app.js');
     const { loadConfig } = await import('../src/config.js');

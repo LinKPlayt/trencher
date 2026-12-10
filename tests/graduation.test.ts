@@ -11,7 +11,7 @@ import { buildReport } from '../src/journal/report.js';
 import { Portfolio } from '../src/portfolio/portfolio.js';
 import { RiskManager } from '../src/risk/riskManager.js';
 import { openDb } from '../src/store/db.js';
-import { GRADUATION_STRATEGY, GraduationPlay, type GraduationConfig } from '../src/strategy/graduation.js';
+import { curvePctAtPrice, GRADUATION_STRATEGY, GraduationPlay, nonStandardCurve, type GraduationConfig } from '../src/strategy/graduation.js';
 import { MomentumStrategy } from '../src/strategy/momentum.js';
 
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -91,6 +91,33 @@ describe('GraduationPlay.scan', () => {
     f.fail = true;
     expect(await g.scan(t0 + MIN)).toEqual([]);
     expect(g.info(t0 + MIN).lastError).toMatch(/503/);
+  });
+});
+
+describe('standard curve check', () => {
+  // Price (SOL per whole token) of the standard curve with a share sold.
+  const priceAt = (pct: number) => { const vt = 1.073e9 - (pct / 100) * 793.1e6; return (30 * 1.073e9) / vt / vt; };
+  it('inverts the curve formula', () => {
+    expect(curvePctAtPrice(priceAt(90))).toBeCloseTo(90, 6);
+    expect(curvePctAtPrice(priceAt(100))).toBeCloseTo(100, 6);
+    expect(priceAt(100) / priceAt(90)).toBeCloseTo(1.65, 2); // why the play works: 90% -> completion is +65%
+  });
+  it('flags other curve designs: more supply, or a market cap that does not fit the progress', () => {
+    const now = Date.now(), solUsd = 60;
+    const fair = priceAt(91) * 1e9 * solUsd;
+    expect(nonStandardCurve(tok('OK', 91, 5, now, { mcapUsd: fair, totalSupply: 1e9, circSupply: 1e9 }), solUsd)).toBeUndefined();
+    expect(nonStandardCurve(tok('BURNT', 91, 5, now, { totalSupply: 0.83e9 }))).toBeUndefined();
+    expect(nonStandardCurve(tok('MAYHEM', 98, 5, now, { totalSupply: 2e9 }))).toMatch(/supply 2\.00B/);
+    expect(nonStandardCurve(tok('ODD', 98, 5, now, { mcapUsd: 1951, totalSupply: 1e9 }), solUsd)).toMatch(/market cap implies/);
+    expect(nonStandardCurve(tok('ODD', 98, 5, now, { mcapUsd: 1951 }))).toBeUndefined(); // no SOL price: supply check only
+  });
+  it('the scanner ignores them', async () => {
+    const f = feed();
+    const g = new GraduationPlay(gcfg(), f.deps);
+    const now = Date.now();
+    f.above = [tok('MAYHEM', 98, 2, now, { totalSupply: 2e9 }), tok('FINE', 91, 2, now, { totalSupply: 1e9 })];
+    expect((await g.scan(now, 60)).map((p) => p.token.mint)).toEqual(['FINE']);
+    expect(g.info(now)).toMatchObject({ signals: 1, nonStandard: 1 });
   });
 });
 

@@ -262,7 +262,7 @@ export class Engine {
   private async runGraduation(regime?: Regime) {
     const g = this.d.graduation!;
     if (!this.budgetOk(2 + ENTRY_RESERVE)) return;
-    const picks = await g.scan();
+    const picks = await g.scan(Date.now(), this.d.solPrice?.usd ?? undefined);
     if (g.lastError) log.debug('graduation scan failed', { err: g.lastError });
     const pf = this.d.portfolio;
     for (const { token: t, rationale } of picks) {
