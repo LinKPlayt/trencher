@@ -2,7 +2,7 @@ import { featuresOf } from '../journal/journal.js';
 import { log } from '../logger.js';
 import type { ScreenResult } from '../safety/screener.js';
 import { KeyValue, type Sql } from '../store/sql.js';
-import { parsePath, simulate, type CostModel, type ExitParams } from './backtest.js';
+import { parsePath, simulate, usablePath, type CostModel, type ExitParams } from './backtest.js';
 import { MomentumStrategy } from './momentum.js';
 import type { Decision, Strategy, StrategyContext } from './strategy.js';
 
@@ -184,7 +184,7 @@ export class AdaptiveStrategy implements Strategy {
     const exits = this.o.exits?.();
     const label = (r: (typeof rows)[number], f: Raw) => {
       const path = exits ? parsePath(r.path) : undefined;
-      if (exits && path && path[0]![0] === 0 && path.length >= 2) {
+      if (exits && usablePath(path)) {
         // Same costs as the Strategy lab: half the token's measured round-trip loss on each side.
         const rt = num(f.rtLoss);
         const extra = rt === undefined ? 0 : Math.max(0, Math.min(20, rt)) / 2;

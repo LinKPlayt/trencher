@@ -832,11 +832,12 @@
       try {
         const ds = await api('/decisions?limit=40');
         if (!ds.length) return box.replaceChildren(el('div', { class: 'empty' }, 'No decisions yet. Tokens must pass every filter before the strategy sees them.'));
-        box.replaceChildren(...ds.map((x) => el('div', { class: 'item tap', role: 'button', tabindex: '0', style: 'align-items: flex-start', onclick: () => openToken(x.mint, { symbol: x.symbol }) },
-          el('span', { class: 'badge ' + (x.action === 'buy' ? 'normal' : ''), style: 'min-width: 52px; justify-content: center; background: var(--surface-2)' }, x.action),
+        const closedOf = (x) => { try { return JSON.parse(x.data || '{}').entriesClosed; } catch { return undefined; } };
+        box.replaceChildren(...ds.map((x) => { const closed = closedOf(x); return el('div', { class: 'item tap', role: 'button', tabindex: '0', style: 'align-items: flex-start', onclick: () => openToken(x.mint, { symbol: x.symbol }) },
+          el('span', { class: 'badge ' + (x.action === 'buy' && !closed ? 'normal' : ''), style: 'min-width: 52px; justify-content: center; background: var(--surface-2)' }, closed ? 'would ' + x.action : x.action),
           el('div', { class: 'main' }, el('div', { class: 't' }, (x.symbol || short(x.mint)) + '  ', el('span', { class: 'muted num', style: 'font-weight: 500' }, 'conviction ' + fmt(x.conviction, 2))),
-            el('div', { class: 'sub', style: 'white-space: normal' }, x.rationale || '')),
-          el('div', { class: 'end sub' }, ago(x.at)))));
+            el('div', { class: 'sub', style: 'white-space: normal' }, (x.rationale || '') + (closed ? ' · not bought: entries closed (' + closed + ')' : ''))),
+          el('div', { class: 'end sub' }, ago(x.at))); }));
       } catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
     } else {
       try {
@@ -940,6 +941,17 @@
       if (last) sec.append(el('div', { class: 'verdict ' + (last.safe ? 'pass' : 'fail') }, last.safe ? '✓' : '✕',
         el('div', null, last.safe ? 'Passed every filter' : 'Rejected: ' + (STAGES[last.stopped_at] || 'filters'), el('small', null, 'Bot\'s check ' + ago(last.at) + ' ago' + (info.screenings.length > 1 ? ' · checked ' + info.screenings.length + 'x' : '')))),
         ...(last.safe ? [] : [el('div', { class: 'why' }, last.reason || (last.hard_fails || '').split(',').map(filterName).join(', '))]));
+      const f = info.market;
+      if (last && f) {
+        const tx = (f.buys1h ?? 0) + (f.sells1h ?? 0);
+        sec.append(el('div', { class: 'kv', style: 'margin-top: 10px' },
+          el('div', null, 'Age then', el('b', null, isNum(f.ageMin) ? dur(f.ageMin * 60_000) : '–')),
+          el('div', null, '1h change', el('b', { class: tone(f.chg1h) }, signed(f.chg1h, 0, '%'))),
+          el('div', null, '5m change', el('b', { class: tone(f.chg5m) }, signed(f.chg5m, 0, '%'))),
+          el('div', null, 'Buys 1h', el('b', null, tx ? Math.round((f.buys1h / tx) * 100) + '% of ' + tx : '–')),
+          el('div', null, 'Liquidity', el('b', null, compactUsd(f.liq))),
+          el('div', null, '1h volume', el('b', null, compactUsd(f.vol1h)))));
+      }
       else if (st.info) sec.append(el('div', { class: 'muted', style: 'font-size: 14px' }, 'The bot hasn\'t screened this token. Run a full check to see every filter.'));
       else sec.append(el('div', { class: 'skeleton' }));
     }
@@ -958,7 +970,7 @@
     const ds = info.decisions || [];
     if (ds.length) out.push(el('div', { class: 'tok-sec' }, el('h4', null, 'Decisions'),
       ...ds.map((x) => el('div', { class: 'filt' }, el('span', { class: 'ic ' + (x.action === 'buy' ? 'ok' : 'soft') }, x.action === 'buy' ? '↑' : '–'),
-        el('div', null, el('div', { class: 'n' }, (x.action === 'buy' ? 'Buy' : 'Skip') + ' · conviction ' + fmt(x.conviction, 2), el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + ago(x.at))), el('div', { class: 'r' }, x.rationale || ''))))));
+        el('div', null, el('div', { class: 'n' }, (x.entriesClosed ? (x.action === 'buy' ? 'Would buy' : 'Would skip') : x.action === 'buy' ? 'Buy' : 'Skip') + ' · conviction ' + fmt(x.conviction, 2), el('span', { class: 'muted', style: 'font-weight: 500' }, ' · ' + ago(x.at))), el('div', { class: 'r' }, (x.rationale || '') + (x.entriesClosed ? ' (not bought: entries were closed, ' + x.entriesClosed + ')' : '')))))));
     return out;
   }
 
@@ -1122,7 +1134,7 @@
     } else if (sug) {
       parts.push(el('div', { class: 'why good', style: 'margin-bottom: 10px' }, L.verdict));
       parts.push(el('table', { class: 'tbl' },
-        el('thead', null, el('tr', null, el('th', null, 'Newest ' + sug.test.n + ' tokens'), el('th', { class: 'r' }, 'Suggested'), el('th', { class: 'r' }, 'Yours'))),
+        el('thead', null, el('tr', null, el('th', null, 'Newest ' + sug.test.n + ' token' + (sug.test.n === 1 ? '' : 's')), el('th', { class: 'r' }, 'Suggested'), el('th', { class: 'r' }, 'Yours'))),
         el('tbody', null, ...statRows(sug.test, cur.test))));
       parts.push(el('table', { class: 'tbl', style: 'margin-top: 10px' },
         el('thead', null, el('tr', null, el('th', null, 'Change'), el('th', { class: 'r' }, 'From'), el('th', { class: 'r' }, 'To'))),
@@ -1142,8 +1154,16 @@
     } else {
       parts.push(el('div', { class: 'why', style: 'margin-bottom: 10px' }, L.verdict));
       parts.push(el('table', { class: 'tbl' },
-        el('thead', null, el('tr', null, el('th', null, 'Your exits on ' + cur.all.n + ' tokens'), el('th', { class: 'r' }, ''))),
+        el('thead', null, el('tr', null, el('th', null, 'Your exits on ' + cur.all.n + ' token' + (cur.all.n === 1 ? '' : 's')), el('th', { class: 'r' }, ''))),
         el('tbody', null, ...statRows(cur.all))));
+    }
+    if (L.entries && L.entries.groups.length) {
+      parts.push(el('h3', { style: 'font-size: 14px; margin: 16px 0 4px' }, 'Does the strategy pick well?'));
+      parts.push(el('table', { class: 'tbl' },
+        el('thead', null, el('tr', null, el('th', null, 'Passed every filter'), el('th', { class: 'r' }, 'Tokens'), el('th', { class: 'r' }, 'Win rate'), el('th', { class: 'r' }, 'Per trade'))),
+        el('tbody', null, ...L.entries.groups.map((g) => el('tr', null, el('td', null, g.label), el('td', { class: 'r' }, String(g.n)),
+          el('td', { class: 'r' }, Math.round(g.stats.winRate * 100) + '%'), el('td', { class: 'r ' + tone(g.stats.avgRet) }, ret(g.stats.avgRet)))))));
+      parts.push(el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 6px' }, L.entries.verdict));
     }
     if (L.byAge && L.byAge.length) {
       parts.push(el('h3', { style: 'font-size: 14px; margin: 16px 0 4px' }, 'By token age when screened'));

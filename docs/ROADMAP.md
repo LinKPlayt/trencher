@@ -130,6 +130,14 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] The daily recap mentions a Strategy lab suggestion
 - [x] Trading settings grouped into Size and limits, Exits (in sell order) and Entries
 
+## Phase 21: Picking well ✅
+- [x] momentum-v2 no longer catches falling knives: a penalty when the 1h price falls 10%+ (30%+ heavier), and no buy without a 1h uptrend (a paper trade bought a token down 52% in the hour on buy pressure alone)
+- [x] Strategy lab entry check: what the strategy picked vs what it passed over, under the current exits
+- [x] While entries are closed the strategy's answer is still journaled ("would buy / would skip"), so every pass can be judged
+- [x] Journal after downtime: late samples no longer become 15m / 1h / 4h results, outcomes close at their 4-hour window, and price paths with holes are not replayed
+- [x] Token sheet shows the market at the bot's last check (age, 1h and 5m change, buy share, liquidity, volume)
+- [x] Index on decisions by token (schema v10): the token sheet no longer scans 30 days of decisions
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

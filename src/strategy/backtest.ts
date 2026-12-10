@@ -60,6 +60,19 @@ export function parsePath(raw: string | null | undefined): PricePath | undefined
   } catch { return undefined; }
 }
 
+/** Largest gap between samples a replayable path may have (normal spacing is 3 or 15 minutes). */
+export const MAX_PATH_GAP_MIN = 45;
+
+/**
+ * True when a path can be replayed: it starts at the screening, has a later sample, and has no hole left by
+ * downtime (a stop or take-profit that would have fired inside the hole can't be replayed).
+ */
+export function usablePath(p: PricePath | undefined): p is PricePath {
+  if (!p || p.length < 2 || p[0]![0] !== 0) return false;
+  for (let i = 1; i < p.length; i++) if (p[i]![0] - p[i - 1]![0] > MAX_PATH_GAP_MIN) return false;
+  return true;
+}
+
 /**
  * Replays one entry at the screened price (mult 1) along a path with the same rule order as
  * RiskManager.exitAction: stop (break-even after a take-profit) -> trailing -> take-profit -> max hold -> stale.

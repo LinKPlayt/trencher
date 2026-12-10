@@ -216,12 +216,12 @@ export class Engine {
     // With entries closed, screening only feeds the journal and the learner: check fewer tokens per cycle.
     const learningOnly = !gate.ok || regime?.state === 'risk-off';
     const candidates = await this.findCandidates(learningOnly ? Math.min(2, this.d.cfg.discovery.maxScreensPerTick) : undefined);
-    if (!gate.ok) {
-      log.debug(`not opening new positions: ${gate.reason}`, { screened: candidates.length, ...this.summary() });
-      return;
-    }
-    if (regime?.state === 'risk-off') {
-      log.debug(`not opening new positions: market risk-off (${regime.reasons.join('; ')})`);
+    const closedReason = !gate.ok ? gate.reason : regime?.state === 'risk-off' ? `market risk-off (${regime.reasons.join('; ')})` : undefined;
+    if (closedReason) {
+      // Ask the strategy anyway and journal what it would have done (no requests, no orders): the Strategy lab
+      // judges its picks against what it passed over, and a fully invested bot would otherwise leave most passes unjudged.
+      if (candidates.length) await this.decide(candidates, closedReason);
+      log.debug(`not opening new positions: ${closedReason}`, { screened: candidates.length, ...this.summary() });
       return;
     }
     if (candidates.length === 0) return;
@@ -242,7 +242,8 @@ export class Engine {
     log.info('tick done', { passed: candidates.length, buys: buys.length, entered, ...this.summary() });
   }
 
-  private async decide(candidates: ScreenResult[]): Promise<Decision[]> {
+  /** `entriesClosed`: entries are closed, so the decisions are only journaled (marked with the reason), never acted on. */
+  private async decide(candidates: ScreenResult[], entriesClosed?: string): Promise<Decision[]> {
     const pf = this.d.portfolio;
     let decisions: Decision[];
     try {
@@ -257,7 +258,7 @@ export class Engine {
     }
     for (const x of decisions) {
       this.d.journal?.recordDecision({ mint: x.mint, symbol: x.symbol, strategy: this.d.strategy.name, action: x.action,
-        conviction: x.conviction, rationale: x.rationale, data: x.data });
+        conviction: x.conviction, rationale: x.rationale, data: entriesClosed ? { ...x.data, entriesClosed } : x.data });
     }
     return decisions;
   }

@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -221,5 +221,9 @@ export const MIGRATIONS: Record<number, string> = {
     -- Price path since screening, as JSON [[minutes, price/price0], ...]: the exit-rule backtester replays it.
     -- Written in the same UPDATE as every sample, so it costs no extra rows.
     ALTER TABLE outcomes ADD COLUMN path TEXT;
+  `,
+  10: `
+    -- The token sheet reads a token's decisions by mint: without this it scanned 30 days of decisions every time.
+    CREATE INDEX IF NOT EXISTS decisions_mint ON decisions(mint, at);
   `,
 };

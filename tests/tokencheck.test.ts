@@ -23,7 +23,8 @@ describe('tokenInfo', () => {
   it('gathers screenings, the shadow outcome, decisions and trades with their fills for one token', () => {
     const db = openDb(':memory:');
     const now = Date.now();
-    db.run(`INSERT INTO screenings (mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, reason) VALUES (?, ?, 'LAURA', 'graduation', 'risk', 0, 0, 'lp_locked', '', 'LP locked 58%')`, MINT, now - 60_000);
+    db.run(`INSERT INTO screenings (mint, at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, reason, features) VALUES (?, ?, 'LAURA', 'graduation', 'risk', 0, 0, 'lp_locked', '', 'LP locked 58%', ?)`, MINT, now - 60_000,
+      JSON.stringify({ ageMin: 130, chg1h: 12.5, chg5m: -2, buys1h: 120, sells1h: 80, liq: 25_000, vol1h: 9_000, insiders: 3 }));
     db.run(`INSERT INTO outcomes (mint, first_at, verdict, reasons, price0, p15, max_mult, min_mult, next_at, done) VALUES (?, ?, 'reject', '', 1, 1.2, 1.4, 0.9, 0, 0)`, MINT, now - 60_000);
     db.run(`INSERT INTO decisions (mint, at, strategy, action, conviction, rationale) VALUES (?, ?, 'momentum-v1', 'buy', 0.7, 'h1 +5%')`, MINT, now);
     const pf = new Portfolio(db, 'paper', 1);
@@ -33,7 +34,11 @@ describe('tokenInfo', () => {
     expect(info.symbol).toBe('LAURA');
     expect(info.screenings[0]).toMatchObject({ safe: 0, reason: 'LP locked 58%' });
     expect(info.outcome).toMatchObject({ p15: 1.2, max_mult: 1.4 });
-    expect(info.decisions[0]).toMatchObject({ action: 'buy', rationale: 'h1 +5%' });
+    expect(info.market).toMatchObject({ ageMin: 130, chg1h: 12.5, chg5m: -2, buys1h: 120, sells1h: 80, liq: 25_000, vol1h: 9_000, mcap: null });
+    expect(info.market).not.toHaveProperty('insiders');
+    expect(info.decisions[0]).toMatchObject({ action: 'buy', rationale: 'h1 +5%', entriesClosed: null });
+    db.run(`INSERT INTO decisions (mint, at, strategy, action, conviction, rationale, data) VALUES (?, ?, 'momentum-v2', 'buy', 0.8, 'h1 +20%', ?)`, MINT, now + 1, JSON.stringify({ entriesClosed: 'max open positions reached' }));
+    expect(tokenInfo(db, 'paper', MINT).decisions[0]).toMatchObject({ action: 'buy', entriesClosed: 'max open positions reached' });
     expect(info.trades[0]).toMatchObject({ status: 'closed', entryReason: 'h1 +5%', exitReason: 'take profit' });
     expect(info.trades[0]!.pnlSol).toBeCloseTo(0.02);
     expect(info.trades[0]!.fills.map((f) => f.side)).toEqual(['buy', 'sell']);

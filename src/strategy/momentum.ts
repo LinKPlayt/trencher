@@ -40,8 +40,13 @@ export class MomentumStrategy implements Strategy {
     const ageMin = m.pairCreatedAt ? (c.snapshot.fetchedAt - m.pairCreatedAt) / 60_000 : Infinity;
 
     // Momentum: positive 1h trend, but avoid chasing vertical candles, and only if buyers are still in.
-    if (m.priceChangeH1Pct > 5 && m.priceChangeH1Pct < 150 && buyShare >= 0.45) { s += 0.2; why.push(`h1 +${m.priceChangeH1Pct}%`); }
-    if (m.priceChangeH1Pct >= 300) { s -= 0.3; why.push('parabolic h1'); }
+    const h1 = m.priceChangeH1Pct;
+    const uptrend = h1 > 5 && h1 < 150 && buyShare >= 0.45;
+    if (uptrend) { s += 0.2; why.push(`h1 +${h1}%`); }
+    if (h1 >= 300) { s -= 0.3; why.push('parabolic h1'); }
+    // A falling knife: dip buyers can outnumber sellers while the price halves (a token down 52% in an hour once
+    // scored 0.8 on "buy pressure" alone).
+    if (h1 < -10) { s -= h1 < -30 ? 0.35 : 0.2; why.push(`falling (h1 ${h1}%)`); }
     if (m.priceChangeM5Pct < -15) { s -= 0.2; why.push(`m5 dumping ${m.priceChangeM5Pct}%`); }
 
     // Flow: buyers outnumber sellers, with real volume vs liquidity.
@@ -61,6 +66,10 @@ export class MomentumStrategy implements Strategy {
     if (Number.isFinite(ageMin) && ageMin >= 120 && m.priceChangeH1Pct > 5 && buyShare >= 0.45) { s += 0.05; why.push(`survived ${ageMin >= 1440 ? `${Math.round(ageMin / 1440)}d` : `${Math.round(ageMin / 60)}h`}`); }
     // Thin trading: too few trades for the price to mean anything, and nobody to sell to.
     if (tx < 30) { s -= 0.15; why.push(`thin trading (${tx} trades in 1h)`); }
+
+    // A momentum strategy needs momentum: without a healthy 1-hour uptrend, flow alone is not a buy. Flat tokens go
+    // nowhere and a round trip costs several percent, so they lose money even when nothing goes wrong.
+    if (!uptrend && s > this.minConviction) { s = this.minConviction; why.push('no 1h uptrend'); }
 
     return { conviction: Math.max(0, Math.min(1, s)), why: why.join(', ') || 'safety only' };
   }

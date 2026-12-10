@@ -33,11 +33,23 @@ export function tokenInfo(sql: Sql, mode: string, mint: string) {
     hard_fails: string; soft_fails: string; price_usd: number | null; liquidity_usd: number | null; mcap_usd: number | null; reason: string | null }>(
     `SELECT at, symbol, origin, stopped_at, safe, score, hard_fails, soft_fails, price_usd, liquidity_usd, mcap_usd, reason
      FROM screenings WHERE mint = ? ORDER BY at DESC LIMIT 10`, mint);
+  // What the market looked like at the latest full check (why it passed or was bought).
+  let market: Record<string, unknown> | null = null;
+  const lastFeatures = sql.get<{ features: string | null }>('SELECT features FROM screenings WHERE mint = ? ORDER BY at DESC LIMIT 1', mint);
+  try {
+    const f = lastFeatures?.features ? (JSON.parse(lastFeatures.features) as Record<string, unknown>) : null;
+    if (f) market = Object.fromEntries(['ageMin', 'chg5m', 'chg1h', 'buys1h', 'sells1h', 'vol1h', 'liq', 'mcap', 'holders', 'top10', 'rtLoss'].map((k) => [k, f[k] ?? null]));
+  } catch { /* malformed: leave out */ }
   const outcome = sql.get<{ first_at: number; verdict: string; price0: number; p15: number | null; p60: number | null; p240: number | null;
     max_mult: number; min_mult: number; rugged: number; done: number; last_price: number | null }>(
     'SELECT first_at, verdict, price0, p15, p60, p240, max_mult, min_mult, rugged, done, last_price FROM outcomes WHERE mint = ?', mint) ?? null;
-  const decisions = sql.all<{ at: number; strategy: string; action: string; conviction: number | null; rationale: string | null }>(
-    'SELECT at, strategy, action, conviction, rationale FROM decisions WHERE mint = ? ORDER BY at DESC LIMIT 10', mint);
+  const decisions = sql.all<{ at: number; strategy: string; action: string; conviction: number | null; rationale: string | null; data: string | null }>(
+    'SELECT at, strategy, action, conviction, rationale, data FROM decisions WHERE mint = ? ORDER BY at DESC LIMIT 10', mint)
+    .map(({ data, ...d }) => {
+      let entriesClosed: string | undefined;
+      try { entriesClosed = (JSON.parse(data ?? '{}') as { entriesClosed?: string }).entriesClosed; } catch { /* none */ }
+      return { ...d, entriesClosed: entriesClosed ?? null };
+    });
   const positions = sql.all<{ id: number; status: 'open' | 'closed'; opened_at: number; closed_at: number | null; cost_sol: number; realized_sol: number;
     pnl_sol: number | null; peak_multiple: number; last_multiple: number; exit_reason: string | null; strategy: string | null; conviction: number | null; symbol: string; data: string }>(
     'SELECT * FROM positions WHERE mode = ? AND mint = ? ORDER BY opened_at DESC LIMIT 5', mode, mint);
@@ -52,5 +64,5 @@ export function tokenInfo(sql: Sql, mode: string, mint: string) {
   let imageUrl: string | undefined;
   try { imageUrl = positions[0] ? (JSON.parse(positions[0].data) as { imageUrl?: string }).imageUrl : undefined; } catch { /* none */ }
   const symbol = positions[0]?.symbol ?? screenings.find((s) => s.symbol)?.symbol ?? null;
-  return { mint, symbol, imageUrl, screenings, outcome, decisions, trades };
+  return { mint, symbol, imageUrl, screenings, market, outcome, decisions, trades };
 }

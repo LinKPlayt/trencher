@@ -31,6 +31,13 @@ const SCREENINGS_KEEP_DAYS = 30;
  */
 const MISSES_FOR_GONE = 3;
 const MISS_RETRY_MIN = 3;
+/**
+ * How late a sample may be and still count as a checkpoint (15m: up to 25m, 1h: up to 75m, 4h: up to 5h). After
+ * downtime (the bot was offline for a day) the first sample used to be stored as the token's 15-minute, 1-hour and
+ * 4-hour result, so what it did a day later was learned as what it did in its first hour.
+ */
+const lateBy = (cp: number) => Math.max(10, cp / 4);
+const HORIZON_MIN = CHECKPOINTS_MIN[CHECKPOINTS_MIN.length - 1]!;
 
 export interface DecisionRecord {
   mint: string;
@@ -117,6 +124,11 @@ export class Journal {
   sample(mint: string, price: number | undefined, liquidity: number | undefined, now = Date.now()) {
     const o = this.sql.get<OutcomeRow>('SELECT * FROM outcomes WHERE mint = ?', mint);
     if (!o) return;
+    // Past the tracking window (only after downtime): close it with what was measured in time, nothing later.
+    if ((now - o.first_at) / MIN > HORIZON_MIN + lateBy(HORIZON_MIN)) {
+      this.sql.run('UPDATE outcomes SET done = 1, misses = 0 WHERE mint = ?', mint);
+      return;
+    }
     if (price === undefined && o.rugged !== 1 && (o.misses ?? 0) + 1 < MISSES_FOR_GONE) {
       this.sql.run('UPDATE outcomes SET misses = misses + 1, next_at = ? WHERE mint = ?', Math.round(now + MISS_RETRY_MIN * MIN), mint);
       return;
@@ -125,9 +137,10 @@ export class Journal {
     const mult = price !== undefined && o.price0 > 0 ? price / o.price0 : 0;
     const poolGone = price === undefined || (o.liq0 && liquidity !== undefined && liquidity < o.liq0 * (1 - RUG_DRAWDOWN));
     const rugged = o.rugged === 1 || poolGone || mult <= 1 - RUG_DRAWDOWN;
-    const set = (col: 'p15' | 'p60' | 'p240', cp: number) => (o[col] === null && ageMin >= cp ? mult : o[col]);
+    // A checkpoint sampled too late stays unknown rather than wrong.
+    const set = (col: 'p15' | 'p60' | 'p240', cp: number) => (o[col] === null && ageMin >= cp && ageMin <= cp + lateBy(cp) ? mult : o[col]);
     const p15 = set('p15', 15), p60 = set('p60', 60), p240 = set('p240', 240);
-    const done = ageMin >= CHECKPOINTS_MIN[CHECKPOINTS_MIN.length - 1]! || (rugged && mult < 0.05);
+    const done = ageMin >= HORIZON_MIN || (rugged && mult < 0.05);
     // Next sample: the sooner of the next checkpoint and the regular interval.
     const nextCp = CHECKPOINTS_MIN.find((cp) => cp > ageMin);
     const nextAt = Math.min(now + sampleEvery(o.verdict, ageMin) * MIN, nextCp !== undefined ? o.first_at + nextCp * MIN + 30_000 : Infinity);

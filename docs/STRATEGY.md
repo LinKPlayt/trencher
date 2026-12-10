@@ -20,6 +20,8 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
     - **Pullback, not spike:** a small bonus for a 5-minute dip (0 to -12%) inside a 1-hour uptrend, and a penalty for buying the top of a 5-minute candle up 30%+.
     - **Survival:** a small bonus for a pool 2 hours or older, only when it is also trending up (an old flat token is not a trade).
     - **Thin trading:** a penalty under 30 trades in the last hour.
+    - **Falling knife:** a penalty when the price fell more than 10% in the last hour (heavier past 30%). Dip buyers can outnumber sellers while a token halves; one paper trade bought a token down 52% in the hour on "buy pressure" alone.
+    - **Uptrend required:** without a healthy 1-hour uptrend (+5% to +150% with buyers at least 45% of trades), conviction is capped at the buy line, so flow alone is never a buy. Flat tokens go nowhere, and a round trip costs several percent.
     - It buys at a conviction above 0.5.
   - `adaptive` (`adaptive-v1`): learns from this bot's own results. Free: no external API, it runs inside the Worker.
     - **Training data:** every finished shadow outcome (below), joined with the features recorded at its screening. Tokens that passed every filter count 3x, since those are what it judges.
@@ -97,11 +99,13 @@ Shadow tracking samples each token's price and liquidity at +15 minutes, +1 hour
 - price falls 90%
 - the rug feed flags it
 
+**After downtime** (the bot offline for a while), samples taken too late don't count: a checkpoint only records a price taken within a tolerance of it (+15m: up to 10 minutes late; +1h: 15; +4h: 60), and an outcome past its 4-hour window is closed with what was measured in time. A price path with a hole of more than 45 minutes is not replayed by the Strategy lab or used for the self-learning labels.
+
 This answers questions that closed trades alone can't:
 
 - **Do the filters work?** Compare the rug rate of tokens that passed with the rug rate of tokens that were rejected.
 - **What does each filter cost?** For each hard filter: of the tokens it rejected, how many later rugged (good) and how many went 2x anyway (missed profit). A filter with a low rug rate and a high miss rate is too strict.
-- **Is the strategy picking well?** Compare the shadow returns of passed tokens with the bot's own trades.
+- **Is the strategy picking well?** Insights → Strategy lab → "Does the strategy pick well?" compares its picks with the tokens it passed over.
 
 Read it with `npm run report` (`--days=7`, `--json`), or on the dashboard.
 
@@ -130,6 +134,7 @@ Insights → **Strategy lab** replays exit rules on what tokens actually did, fo
 - **Replay:** for every recent token that passed the filters (the newest 300), it buys at the screened price and runs the same rules in the same order as the live exits: stop (break-even after a take-profit), trailing stop, take-profit ladder, max hold, stale. Costs are the paper executor's (`PAPER_EXTRA_SLIPPAGE_PCT` each way plus the network fee), plus half of each token's measured round-trip loss on each side: the price impact at your position size, from the Jupiter quote taken when it was screened.
 - **Tuning:** it changes one setting at a time over a fixed grid (stop, first take-profit level and size, second level, trailing start and distance, max hold, stale exit) until nothing improves, on the **older 70%** of tokens only. A suggestion is shown only if it also beats your settings on the **newest 30%**, is profitable there, and there are at least 30 tokens. Otherwise it says why (usually: it would be curve-fitting).
 - **Apply** writes the suggested values as in-app settings; Settings → Trading settings → Defaults undoes it. The daily recap mentions it when the lab has a suggestion.
+- **Does the strategy pick well?** Of the tokens that passed every filter, the same replay for those the strategy picked to buy vs those it passed over. If the picks don't beat the rest (after at least 10 of each), the entry rules aren't adding anything. While entries are closed (fully invested, cooldown, paused, market risk-off) the strategy is still asked, and its answer is journaled as a "would buy / would skip" decision (shown as such in the app) so those tokens count too. Nothing is bought.
 - **By token age:** the same replay grouped by how old the pool was when screened. This is how to check the `MIN_TOKEN_AGE_MINUTES` gate on your own data.
 - **Limits:** moves between samples are missed (stops fill at the next sample, gaps included), the liquidity-pull exit isn't modelled, and live costs differ from paper. Past results do not guarantee future ones.
 

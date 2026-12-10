@@ -4,7 +4,7 @@ import { Overrides } from '../src/control/overrides.js';
 import { Journal } from '../src/journal/journal.js';
 import { exitParamsOf, runLab } from '../src/journal/lab.js';
 import type { ScreenResult } from '../src/safety/screener.js';
-import { appendPath, evaluate, lab, parsePath, simulate, tune, withKnob, type ExitParams, type PricePath } from '../src/strategy/backtest.js';
+import { appendPath, evaluate, lab, parsePath, simulate, tune, usablePath, withKnob, type ExitParams, type PricePath } from '../src/strategy/backtest.js';
 import { MomentumStrategy } from '../src/strategy/momentum.js';
 import { openDb } from '../src/store/db.js';
 import { goodToken } from './fixtures.js';
@@ -113,10 +113,12 @@ describe('journal price paths and the strategy lab', () => {
     j.sample('YOUNG', undefined, undefined, NOW + 9 * MIN);
     j.sample('YOUNG', undefined, undefined, NOW + 12 * MIN); // third miss in a row: pool gone
     j.sample('OLD', 1.6, 50_000, NOW + 3 * MIN);
+    for (let t = 18; t <= 228; t += 15) j.sample('OLD', 1.3, 50_000, NOW + t * MIN);
     j.sample('OLD', 1.2, 50_000, NOW + 241 * MIN);
     const path = (m: string) => parsePath(db.get<{ path: string }>('SELECT path FROM outcomes WHERE mint = ?', m)!.path)!;
     expect(path('YOUNG')).toEqual([[0, 1], [3, 0.5], [12, 0]]);
-    expect(path('OLD')).toEqual([[0, 1], [3, 1.6], [241, 1.2]]);
+    expect(path('OLD').slice(0, 2)).toEqual([[0, 1], [3, 1.6]]);
+    expect(path('OLD').at(-1)).toEqual([241, 1.2]);
 
     const cfg = loadConfig({});
     const report = runLab(db, cfg, NOW);
@@ -191,5 +193,85 @@ describe('per-token costs', () => {
     const costly = evaluate(paths, p, FREE, [0, 5]);
     expect(costly.avgRet).toBeLessThan(flat.avgRet);
     expect(simulate(paths[1]!, p, { slippagePct: 5, feeFrac: 0 }).ret).toBeCloseTo(0.95 * 1.2 * 0.95 - 1, 6);
+  });
+});
+
+describe('momentum-v2 does not catch falling knives', () => {
+  const s = new MomentumStrategy();
+  const tok = (m: Partial<NonNullable<ReturnType<typeof goodToken>['market']>>): ScreenResult => {
+    const t = goodToken();
+    t.market = { ...t.market!, ...m };
+    return { snapshot: t, verdict: { mint: t.mint, safe: true, score: 100, results: [] } };
+  };
+
+  it('skips a token down 52% in the hour even with more buyers than sellers (QBTC, from a paper trade)', async () => {
+    const qbtc = tok({ priceChangeH1Pct: -52.22, priceChangeM5Pct: 3.5, buysH1: 229, sellsH1: 185, volumeH1Usd: 15_171, liquidityUsd: 10_920 });
+    const [d] = await s.decide([qbtc], { slots: 1, now: Date.now(), recentTrades: [] });
+    expect(d!.action).toBe('skip');
+    expect(d!.rationale).toMatch(/falling \(h1 -52.22%\)/);
+  });
+
+  it('needs a 1h uptrend: flow alone is not a buy', async () => {
+    const flat = tok({ priceChangeH1Pct: 2, priceChangeM5Pct: 1, buysH1: 300, sellsH1: 150, volumeH1Usd: 30_000 });
+    const [d] = await s.decide([flat], { slots: 1, now: Date.now(), recentTrades: [] });
+    expect(d!.action).toBe('skip');
+    expect(d!.rationale).toMatch(/no 1h uptrend/);
+    const up = tok({ priceChangeH1Pct: 20, priceChangeM5Pct: 1, buysH1: 300, sellsH1: 150, volumeH1Usd: 30_000 });
+    const [u] = await s.decide([up], { slots: 1, now: Date.now(), recentTrades: [] });
+    expect(u!.action).toBe('buy');
+  });
+});
+
+describe('journal after downtime', () => {
+  it('does not record what a token did a day later as its 1h / 4h result', () => {
+    const db = openDb(':memory:');
+    const j = new Journal(db);
+    j.recordScreening(screened('GAP', 200), 'graduation', NOW);
+    j.sample('GAP', 1.1, 50_000, NOW + 3 * MIN);
+    j.sample('GAP', 1.2, 50_000, NOW + 16 * MIN); // on time: p15
+    j.sample('GAP', 0.5, 50_000, NOW + 100 * MIN); // 40 min late for 1h: p60 stays unknown
+    j.sample('GAP', 0.01, 0, NOW + 29 * 60 * MIN); // the bot was down for a day
+    const o = db.get<{ p15: number | null; p60: number | null; p240: number | null; min_mult: number; rugged: number; done: number; path: string }>('SELECT * FROM outcomes WHERE mint = ?', 'GAP')!;
+    expect(o.p15).toBeCloseTo(1.2);
+    expect(o.p60).toBeNull();
+    expect(o.p240).toBeNull();
+    expect(o).toMatchObject({ min_mult: 0.5, rugged: 0, done: 1 });
+    // The path has a 84-minute hole: the lab won't replay it.
+    expect(usablePath(parsePath(o.path))).toBe(false);
+    expect(usablePath([[0, 1], [3, 1.1], [18, 1.2], [33, 1]])).toBe(true);
+  });
+});
+
+describe('strategy lab entry check', () => {
+  it('compares what the strategy picked with what it passed over', () => {
+    const db = openDb(':memory:');
+    const j = new Journal(db);
+    const track = (mint: string, at: number, end: number) => {
+      j.recordScreening(screened(mint, 200), 'graduation', at);
+      for (let t = 3; t <= 57; t += 3) j.sample(mint, 1 + ((end - 1) * t) / 57, 50_000, at + t * MIN);
+      for (let t = 72; t <= 237; t += 15) j.sample(mint, end, 50_000, at + t * MIN);
+      j.sample(mint, end, 50_000, at + 241 * MIN);
+    };
+    for (let i = 0; i < 12; i++) {
+      const at = NOW + i * 10 * MIN;
+      track(`PICK${i}`, at, 2.2);
+      j.recordDecision({ mint: `PICK${i}`, strategy: 'momentum-v2', action: 'buy', conviction: 0.8 }, at + 1000);
+      track(`SKIP${i}`, at + MIN, 0.6);
+      j.recordDecision({ mint: `SKIP${i}`, strategy: 'momentum-v2', action: 'skip', conviction: 0.4 }, at + MIN + 1000);
+    }
+    track('NODEC', NOW, 1.0);
+    const report = runLab(db, loadConfig({}), NOW + 600 * MIN);
+    const g = Object.fromEntries(report.entries.groups.map((x) => [x.key, x]));
+    expect(g.picked!.n).toBe(12);
+    expect(g.passed!.n).toBe(12);
+    expect(g.undecided!.n).toBe(1);
+    expect(g.picked!.stats.avgRet).toBeGreaterThan(g.passed!.stats.avgRet);
+    expect(report.entries.verdict).toMatch(/adding value/);
+    expect(report.entries.verdict).not.toMatch(/not adding/);
+  });
+
+  it('waits for enough tokens before judging', () => {
+    const db = openDb(':memory:');
+    expect(runLab(db, loadConfig({}), NOW).entries).toEqual({ groups: [], verdict: '' });
   });
 });
