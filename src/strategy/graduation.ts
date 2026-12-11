@@ -96,9 +96,10 @@ export class GraduationPlay {
 
   /**
    * Polls Jupiter (2 requests) and returns tokens that just crossed the entry level, furthest along first.
-   * `solUsd` lets it check a token's market cap against the standard curve.
+   * `solUsd` lets it check a token's market cap against the standard curve. `known` marks tokens already held or
+   * traded: after a restart this scanner has forgotten them, and seeing one again is not a new signal.
    */
-  async scan(now = Date.now(), solUsd?: number): Promise<GraduationPick[]> {
+  async scan(now = Date.now(), solUsd?: number, known?: (mint: string) => boolean): Promise<GraduationPick[]> {
     const c = this.cfg;
     let above: CurveToken[], below: CurveToken[];
     try {
@@ -132,6 +133,7 @@ export class GraduationPlay {
       const recentBelow = s?.below !== undefined && now - s.below <= BELOW_MS;
       const young = now - t.createdAt <= YOUNG_MS;
       if (!recentBelow && !young && !covered) continue;
+      if (known?.(t.mint)) { this.markActed(t.mint, now); continue; }
       if (nonStandardCurve(t, solUsd)) { this.nonStandard++; continue; }
       this.signals++;
       const ageMin = Math.max(0, (now - t.createdAt) / 60_000);

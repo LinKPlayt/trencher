@@ -124,6 +124,19 @@ describe('standard curve check', () => {
   });
 });
 
+describe('after a restart', () => {
+  it('a token already held or traded is not a new signal, even though the scanner forgot it', async () => {
+    const f = feed();
+    const g = new GraduationPlay(gcfg(), f.deps);
+    const now = Date.now();
+    f.above = [tok('HELD', 93, 3, now), tok('NEW', 91, 2, now)];
+    expect((await g.scan(now, undefined, (m) => m === 'HELD')).map((p) => p.token.mint)).toEqual(['NEW']);
+    expect(g.info(now)).toMatchObject({ signals: 1 });
+    // And it stays ignored once it is no longer held.
+    expect(await g.scan(now + 20_000, undefined, () => false)).toEqual([]);
+  });
+});
+
 describe('GraduationPlay.exitFor', () => {
   const g = new GraduationPlay(gcfg(), feed().deps);
   const now = Date.now();
