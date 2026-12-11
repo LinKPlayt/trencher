@@ -25,7 +25,7 @@ const securityHeaders = {
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-  // Token logos come only from DexScreener's CDN (the server filters URLs too).
+  // Token logos come only from DexScreener's and Jupiter's CDNs (the server filters URLs too).
   'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: https://*.dexscreener.com https://static.datapi.jup.ag; "
     + "connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
