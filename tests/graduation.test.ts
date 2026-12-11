@@ -39,15 +39,15 @@ const gcfg = (over: Partial<GraduationConfig> = {}): GraduationConfig =>
 describe('parsePools', () => {
   it('keeps pump.fun curves with progress and a launch time', () => {
     const out = parsePools([
-      { dex: 'pump.fun', bondingCurve: 91.5, quoteAsset: SOL, baseAsset: { id: 'A', symbol: 'AAA', name: 'Aaa', createdAt: '2026-12-10T10:00:00Z', mcap: 60000, holderCount: 300, icon: 'https://x/i.png' } },
+      { dex: 'pump.fun', bondingCurve: 91.5, quoteAsset: SOL, baseAsset: { id: 'A', symbol: 'AAA', name: 'Aaa', createdAt: '2026-12-10T10:00:00Z', mcap: 60000, holderCount: 300, icon: 'https://static.datapi.jup.ag/token-icons/a.webp' } },
       { dex: 'raydium', bondingCurve: 95, baseAsset: { id: 'B', createdAt: '2026-12-10T10:00:00Z' } },
       { dex: 'pump.fun', baseAsset: { id: 'C', createdAt: '2026-12-10T10:00:00Z' } },
-      { dex: 'pump.fun', bondingCurve: 92, baseAsset: { id: 'D', icon: 'http://insecure' }, createdAt: '2026-12-10T09:00:00Z' },
+      { dex: 'pump.fun', bondingCurve: 92, baseAsset: { id: 'D', icon: 'https://elsewhere.example/i.png' }, createdAt: '2026-12-10T09:00:00Z' },
       null,
     ]);
     expect(out.map((t) => t.mint)).toEqual(['A', 'D']);
-    expect(out[0]).toMatchObject({ symbol: 'AAA', progressPct: 91.5, quoteMint: SOL, mcapUsd: 60000, holders: 300, imageUrl: 'https://x/i.png', createdAt: Date.parse('2026-12-10T10:00:00Z') });
-    expect(out[1]!.imageUrl).toBeUndefined();
+    expect(out[0]).toMatchObject({ symbol: 'AAA', progressPct: 91.5, quoteMint: SOL, mcapUsd: 60000, holders: 300, imageUrl: 'https://static.datapi.jup.ag/token-icons/a.webp', createdAt: Date.parse('2026-12-10T10:00:00Z') });
+    expect(out[1]!.imageUrl).toBeUndefined(); // another host: the dashboard's CSP would block it
     expect(parsePools({ not: 'a list' })).toEqual([]);
   });
 });

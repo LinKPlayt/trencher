@@ -40,7 +40,8 @@ cohort was opened: see `curve/PREREGISTERED_B.md`, `curve/PREREGISTERED_C.md` an
 | 4 | `COHORT=data/A python3 lcsim.py` / `lcfeat.py` | Exploration on the selection cohort: entry level, exit delay, stop, time limit; token age and speed. |
 | 5 | `COHORT=data/B python3 eval_holdout.py` | Scores the pre-registered rules once on a holdout cohort. |
 | 5b | `python3 eval_pooled.py data/C1 data/C2` | The same scoring on several folders pooled (a cohort downloaded in parts, or several cohorts). |
-| 6 | `python3 realcross.py A=data/A B=data/B` | S3 on real crossings only: drops tokens whose price-implied progress is wrong (other curve designs), by volume before entry and by Jupiter's progress field. The cohort D test. |
+| 6 | `python3 realcross.py A=data/A B=data/B` | S3 on real crossings only: drops tokens whose price-implied progress is wrong (other curve designs), by volume before entry and by Jupiter's progress field. The cohort D test (passed: see `docs/RESEARCH.md`). |
+| 6b | `python3 robust.py D=data/D ALL=data/A,data/B,data/C,data/D` | Reported with the cohort D test: the volume check alone, late stops, the $4k-$8k volume band, reliance on the best trades, and what the Jupiter check drops. |
 | - | `python3 variants.py data/B data/C` | Robustness: no lookahead in the time limit, a live-like faster entry, stops filled 3% and 5% worse. |
 | - | `python3 supply.py data/B` | S3 with and without curves that have more than 1 billion supply (fetches `totalSupply` from Jupiter). |
 | - | `python3 features.py A=... B=...`, `candidates.py`, `churn.py` | Exploration across cohorts: which facts at the crossing sort returns the same way in every cohort, and why. |

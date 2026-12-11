@@ -6,6 +6,7 @@ import { getJson } from './http.js';
  */
 const BASE = 'https://datapi.jup.ag';
 const SOL = 'So11111111111111111111111111111111111111112';
+const ICON_HOST = 'https://static.datapi.jup.ag/';
 
 export interface CurveToken {
   mint: string;
@@ -54,7 +55,8 @@ export function parsePools(pools: unknown): CurveToken[] {
       mint: b.id, symbol: String(b.symbol ?? '?').slice(0, 20), name: String(b.name ?? '?').slice(0, 60),
       progressPct: progress, quoteMint: String(p.quoteAsset ?? ''), createdAt,
       graduatedAt: time(b.graduatedAt), mcapUsd: num(b.mcap), holders: num(b.holderCount),
-      imageUrl: typeof b.icon === 'string' && b.icon.startsWith('https://') ? b.icon : undefined,
+      // Only Jupiter's own icon host: the dashboard's content security policy blocks any other.
+      imageUrl: typeof b.icon === 'string' && b.icon.startsWith(ICON_HOST) ? b.icon : undefined,
       totalSupply: num(b.totalSupply), circSupply: num(b.circSupply),
     });
   }

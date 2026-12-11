@@ -146,6 +146,18 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Turnover (1h volume ÷ market cap) added to the adaptive model; a model saved with the old feature list is retrained instead of used
 - [x] A token dropped while on its bonding curve (out of checks, too old, thin) gets a fresh start when it graduates; before, the graduation was ignored
 
+## Phase 23: The graduation play
+- [x] A second strategy next to the main one: buy a pump.fun token when its bonding curve has just crossed 90% sold, sell a minute after it graduates, 25% curve stop, 60-minute limit ([STRATEGY.md](STRATEGY.md#the-graduation-play), research in [RESEARCH.md](RESEARCH.md#round-2-the-graduation-play))
+- [x] On by default in paper mode: it passed its third holdout test, fixed in advance (fresh day of launches: +6.2% a play at 2% costs a side, +2.0% at 4%). Off in live mode until switched on, and live buys still wait for the paper record
+- [x] Its own slots, size and daily cap; it shares the kill switch, pause, daily loss limit, market risk-off and the live paper-proof gate. The main strategy's limits leave plays out, and plays don't block the main strategy
+- [x] Tokens on other curve designs (supply over 1 billion, or a market cap that doesn't fit the reported progress) are skipped and counted on the card; one with 2 billion supply had no sell route
+- [x] Fixed size as tested: a "caution" regime no longer halves plays
+- [x] Graduation from Jupiter or the PumpPortal migration feed, whichever comes first (Jupiter lags 2 to 14 seconds)
+- [x] Live entries capped at `LIVE_MAX_TRADE_SOL` before the buy; a bigger buy used to be refused by the live executor on every loop
+- [x] Insights and the daily recap split results by strategy; positions carry a play label; the card notes skipped curves and a full Jupiter list
+- [x] Play token icons from Jupiter show in the app (the dashboard's content security policy blocked them)
+- [x] Research: four back-to-back cohorts of every pump.fun launch, rules and pass bars written down before each holdout was opened (`research/curve/`)
+
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad

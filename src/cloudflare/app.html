@@ -1347,9 +1347,9 @@
     $('gradOn').checked = !!g.enabled;
     $('gradState').textContent = !g.enabled ? 'off' : g.lastError ? 'scan failing' : g.scanning ? 'watching' : 'starting';
     $('gradState').className = 'right ' + (!g.enabled ? '' : g.lastError ? 'bad' : 'good');
-    $('gradText').textContent = 'Buys pump.fun tokens the moment their bonding curve passes ' + g.entryPct + '% sold, sells ' + g.exitDelaySeconds
-      + ' s after they graduate (stop ' + MINUS + g.stopPct + '%, gives up after ' + g.maxMinutes + ' min). Runs next to the main strategy with its own '
-      + g.maxOpen + ' slots of ' + g.positionSol + ' SOL. Backtested on fresh launches it held up at realistic costs, but its profit comes from a minority of big winners: judge it on paper first.';
+    $('gradText').textContent = 'Buys a pump.fun token when its bonding curve passes ' + g.entryPct + '% sold and sells ' + g.exitDelaySeconds
+      + ' s after it graduates (stop ' + MINUS + g.stopPct + '%, gives up after ' + g.maxMinutes + ' min), with its own ' + g.maxOpen + ' slots of '
+      + g.positionSol + ' SOL. It passed a holdout test fixed in advance, but most plays lose and the ones that graduate pay for them: prove it on paper before going live.';
     const t = g.trades;
     const kids = [el('div', { class: 'facts' },
       el('div', {}, el('b', {}, String(g.signals24h.bought) + ' / ' + String(g.signals24h.bought + g.signals24h.skipped)), 'bought / signals 24h'),

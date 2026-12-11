@@ -105,7 +105,7 @@ describe('Round 3 fixes', () => {
     const { loadConfig } = await import('../src/config.js');
     const { openDb } = await import('../src/store/db.js');
     const db = openDb(':memory:');
-    const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), db);
+    const a = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', GRADUATION_PLAY: 'false' }), db);
     expect(a.graduationInfo()).toMatchObject({ enabled: false, entryPct: 90, signals24h: { bought: 0, skipped: 0 }, trades: { closed: 0 } });
     expect(a.setGraduation(true).enabled).toBe(true);
     a.overrides.update({ gradEntryPct: 92, gradMaxOpen: 3 });
@@ -116,6 +116,16 @@ describe('Round 3 fixes', () => {
     const restarted = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', GRADUATION_PLAY: 'false' }), db);
     expect(restarted.graduation.cfg).toMatchObject({ enabled: true, entryPct: 92 }); // the app's choice wins over the env
     [a, restarted].forEach((x) => x.engine.stop());
+  });
+
+  it('runs the graduation play by default in paper mode only (it passed its holdout test; live needs a choice)', async () => {
+    const { loadConfig } = await import('../src/config.js');
+    expect(loadConfig({}).graduation.enabled).toBe(true);
+    expect(loadConfig({ GRADUATION_PLAY: '' }).graduation.enabled).toBe(true);
+    expect(loadConfig({ GRADUATION_PLAY: 'false' }).graduation.enabled).toBe(false);
+    expect(loadConfig({ TRADING_MODE: 'live' }).graduation.enabled).toBe(false);
+    expect(loadConfig({ TRADING_MODE: 'live', GRADUATION_PLAY: 'true' }).graduation.enabled).toBe(true);
+    expect(() => loadConfig({ GRADUATION_PLAY: 'yes' })).toThrow();
   });
 
   it('refuses live trading on the Workers Free plan (a swap needs more requests than one run allows)', async () => {

@@ -82,10 +82,12 @@ The ladder plus the break-even stop is the core idea. Once the first take-profit
 
 ## The graduation play
 
-A second, independent strategy (`GRADUATION_PLAY`, or Settings → Graduation play in the app). It doesn't use the
-filters or the decision maker above. It trades the end of a pump.fun bonding curve: the curve's price rises steeply
-as it fills, and a token bought at 90% sold is worth about 1.65x if the curve completes. Why and how well it worked
-in testing: [RESEARCH.md](RESEARCH.md#round-2-the-graduation-play).
+A second, independent strategy (`GRADUATION_PLAY`, or Settings → Graduation play in the app). On by default in paper
+mode, off in live mode until switched on; the switch in the app wins over both. It doesn't use the filters or the
+decision maker above. It trades the end of a pump.fun bonding curve: the curve's price rises steeply
+as it fills, and a token bought at 90% sold is worth about 1.65x if the curve completes. It passed a holdout test
+fixed in advance (+6.2% a play at 2% costs a side, +2.0% at 4%), but the edge is thin and most plays lose:
+[RESEARCH.md](RESEARCH.md#round-2-the-graduation-play).
 
 - **Signal:** every full loop, two requests to Jupiter's free token API list pump.fun curves between 78% and 99.5%
   sold that traded in the last 5 minutes. A token is bought when its curve has **just crossed** `GRADUATION_ENTRY_PCT`
@@ -94,7 +96,8 @@ in testing: [RESEARCH.md](RESEARCH.md#round-2-the-graduation-play).
   curves, never a completed one, and never the same token twice.
 - **Exits** (instead of the table above):
   1. **Graduated:** sell `GRADUATION_EXIT_DELAY_SECONDS` (60) after the curve completes. Jupiter reports a
-     graduation about 13 seconds after it happens; PumpPortal's migration event is a second source.
+     graduation 2 to 14 seconds after it happens (six measured, median about 10); PumpPortal's migration event is a
+     second source.
   2. **Curve stop:** the price falls `GRADUATION_STOP_PCT` (25%) below entry before graduating (judged on the sell
      quote, with an allowance for the fees already in it).
   3. **Time limit:** not graduated after `GRADUATION_MAX_MINUTES` (60).

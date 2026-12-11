@@ -1,16 +1,23 @@
 # Strategy research: what the data says
 
-This is an honest record of an attempt to find a trading strategy for freshly graduated pump.fun tokens that is
-**profitable out of sample, after costs**. The short answer: none was found. Every rule and model that looked good
-on the data it was built on lost money on later data it had not seen. This page lists the method, the numbers, and
-what changed in the app because of them.
+An honest record of the search for a pump.fun trading strategy that is **profitable out of sample, after costs**.
 
-No backtest can prove future profit. The bar used here is lower and still was not met: a positive average trade on
-held-out data after realistic costs, with a confidence interval that stays above zero.
+- **Round 1, trading tokens after they graduate: nothing worked.** Every rule and model that looked good on the data
+  it was built on lost money on later data it had not seen.
+- **Round 2, the end of the bonding curve: the graduation play passed.** Buying when a curve passes 90% sold and
+  selling a minute after it graduates passed a test whose rule and pass bar were written down before the data was
+  opened: +6.2% a trade at 2% costs a side and +2.0% at 4%, on a fresh day of 42,290 launches. The edge is thin and
+  rests on a minority of big winners. It now runs by default in paper mode.
+
+No backtest can prove future profit. The bar used here: a positive average trade on held-out data after realistic
+costs, with a bootstrap p-value under 0.05. In round 2 the rule and the bar were also fixed before each holdout was
+opened.
 
 The scripts are in [`research/`](../research/README.md). They are offline tools; the app does not run them.
 
-## Data
+## Round 1: trading after graduation (no edge found)
+
+### Data
 
 - **Universe:** every pump.fun graduation (migration to PumpSwap), read from the migration account's transactions on
   the public Solana RPC. Survivorship bias would make any strategy look better, so dead tokens are included.
@@ -22,7 +29,7 @@ The scripts are in [`research/`](../research/README.md). They are offline tools;
   the graduation is dropped, because it mixes in bonding-curve trades from minutes earlier.
 - **Size:** 3,043 real graduations from 19 Nov to 10 Dec 2026 (all of the last 7 days, part of the 14 before that).
 
-## How tokens behave after graduating
+### How tokens behave after graduating
 
 Median price as a multiple of the first post-graduation close (3,043 tokens):
 
@@ -35,7 +42,7 @@ The typical graduated token loses most of its value within 90 minutes and keeps 
 fall happens in the first hour or two, which is why the app waits 90 minutes (`MIN_TOKEN_AGE_MINUTES`) before it
 considers a pool. A pool that has drained by then almost never recovers.
 
-## Simulation
+### Simulation
 
 - Decisions at a candle's close use only data up to that close.
 - A buy fills at the next candle's open (or the last close if nobody traded).
@@ -44,9 +51,9 @@ considers a pool. A pool that has drained by then almost never recovers.
 - Three cost models per round trip, covering slippage, fees and stop overshoot: **low** about 3%, **mid** about
   3.7% (the Jupiter round trip and fees the app measures on real quotes), **high** about 6.5%.
 
-## Results
+### Results
 
-### 1. Hand-written rules (476 entries x 6 exit styles)
+#### 1. Hand-written rules (476 entries x 6 exit styles)
 
 Momentum, breakouts, pullbacks, dip buys, volume surges, turnover, age and market-cap bands, each with tight, standard,
 wide, runner, scalp and long-hold exits. Searched on the oldest 60% of tokens (train).
@@ -58,7 +65,7 @@ wide, runner, scalp and long-hold exits. Searched on the oldest 60% of tokens (t
 - The one rule that looked good on train, a "turnover" rule (15-minute volume above market cap, runner exits), made
   +19.8% a trade there, but only because of its 3 best trades (without them, -6%). On test it lost 5.6% a trade.
 
-### 2. Learned filters (gradient boosting and logistic regression)
+#### 2. Learned filters (gradient boosting and logistic regression)
 
 A single 60/40 split with rich price-history features gave a gradient-boosting model **+6.7% a trade on test at the
 low cost model**, but on only 47 trades, with a 95% interval of -2.8% to +14.9% (p = 0.08), and -3.3% at the high
@@ -81,7 +88,7 @@ The best model wins about half its trades (median trade +4%), but its losses are
 cost of trading them. The features it leaned on most: low market cap, high recent volume relative to size
 (turnover), younger pools, rising volume and green candles.
 
-### 3. Other ideas tested
+#### 3. Other ideas tested
 
 - **Buying right after graduation (1-minute candles):** buying in minutes 1 to 5 gives a median of 1.0x after 15
   minutes and 0.21x to 0.26x after an hour. No early edge; the post-graduation dump dominates.
@@ -92,7 +99,7 @@ cost of trading them. The features it leaned on most: low market cap, high recen
   curves will graduate (only a few percent do) and sub-second execution against professional snipers. It could not be
   tested properly with free data and is outside what a Cloudflare free-plan bot can do.
 
-## What changed in the app
+### What changed in the app
 
 Nothing here justifies switching the bot to a new "proven" strategy, so none was added. What changed instead:
 
@@ -109,7 +116,7 @@ Nothing here justifies switching the bot to a new "proven" strategy, so none was
    watchlist forgot it (eviction or restart). A token sold in profit waits out the 6-hour re-entry cooldown.
 5. **The 90-minute minimum age stays.** The decay table above is the reason.
 
-## What would change the conclusion
+### What would change the conclusion
 
 - **The bot's own journal.** Every screened token's price path is recorded whether the bot trades it or not, and the
   Strategy lab replays strategies and exits on those paths. Its numbers come from real quotes at the moment of
@@ -121,3 +128,149 @@ Nothing here justifies switching the bot to a new "proven" strategy, so none was
 
 Until then the honest position is: paper trading is the default, live trading is gated, and any live funds should be
 an amount you can lose entirely.
+
+## Round 2: the graduation play
+
+### The idea
+
+A pump.fun token trades on a bonding curve until 793.1 million of its tokens are sold; then the curve completes
+("graduates") and liquidity moves to a PumpSwap pool. The curve's price is a fixed formula of how much has been
+sold, and it rises steeply at the end: a token bought when 90% of the curve is sold is worth about **1.65x** at the
+final curve price. Two things decide whether buying there pays:
+
+- **How many go on to graduate.** About half of the tokens that really reach 90% do.
+- **What the rest cost.** A curve that stalls falls back fast; a stop and a time limit cap that loss.
+
+And one thing that helps: right after graduation, the new pool's price is often above the curve's final price.
+
+### Data
+
+Every pump.fun launch in four back-to-back windows, dead tokens included (the pump.fun mint authority signs every
+create, so listing its transactions gives an unbiased census). For each: Jupiter's record of whether and when it
+graduated, and 1-minute USD candles converted to SOL. Only SOL-quoted curves are used (some curves are quoted in
+other tokens and follow a different formula).
+
+| Cohort | Launched (UTC) | Launches | Role |
+|---|---|---|---|
+| D | Dec 7 11:25 to Dec 8 11:24 | 42,290 | Third holdout, rules fixed in advance |
+| C | Dec 8 11:26 to Dec 9 11:24 | 48,785 | Second holdout, rules fixed in advance |
+| B | Dec 9 11:10 to Dec 9 22:10 | 20,158 | First holdout, rules fixed in advance |
+| A | Dec 9 22:05 to Dec 10 18:05 | 35,593 | Exploration: choose the entry level and exits |
+
+### Costs
+
+Jupiter routes curve buys and sells (label "Pump.fun"). A 0.1 SOL round trip quoted on curves at 88-97% loses
+**2.65-2.69%** (pump.fun's fee is about 1.25% a side). Two cost models: **low** 2% a side and **high** 4% a side.
+The app's paper mode charges about 3.3% a side (the quote, plus 1.5% extra slippage per fill and a transaction fee).
+
+### Method
+
+1. On cohort A only: tried entry levels (50-95%), exit delays after graduation, stops and time limits. Best: buy at
+   90%, sell one minute after graduation, 25% stop, give up after 60 minutes ("S3").
+2. Before opening B, wrote down four rules and a pass bar ([`PREREGISTERED_B.md`](../research/curve/PREREGISTERED_B.md)).
+3. Before opening C, fixed S3 and a stricter two-step bar ([`PREREGISTERED_C.md`](../research/curve/PREREGISTERED_C.md)).
+   **S3 failed it.**
+4. Looking into why, found that the backtest was trading tokens the app never would (below), corrected for it, and
+   before opening D fixed the corrected rule and a new bar ([`PREREGISTERED_D.md`](../research/curve/PREREGISTERED_D.md)).
+
+The simulator buys at the open of the minute after the first close at or above 90% (never at a price already seen);
+a token that graduates before that open is a miss, not a trade; the stop fills at the stop price, or at the open
+when the price gapped through it; the exit is the open of the first minute at least one minute after graduation.
+
+### Results as pre-registered (every SOL-quoted token)
+
+| Cohort | Trades | Mean, low cost | Mean, high cost | p (low) | Won | Graduated |
+|---|---|---|---|---|---|---|
+| A (exploration) | 212 | +5.5% | +1.3% | 0.057 | 42% | 46% |
+| B (holdout) | 175 | +8.6% | +4.3% | 0.015 | 42% | 43% |
+| C (holdout) | 425 | +2.1% | -1.9% | 0.20 | 34% | 34% |
+| D (holdout) | 360 | +0.3% | -3.6% | 0.45 | 35% | 36% |
+
+C failed its bar (it needed p < 0.05 at low cost and a positive mean at high cost), and so did B and C pooled at high
+cost (-0.0%, p = 0.51).
+D's row is reported for comparison; D was judged on the corrected rule below.
+
+### What the backtest got wrong: crossings that weren't
+
+The backtest reads curve progress off the price, assuming the standard curve. For about a third of its trades in B
+and C (14% in A) that was badly wrong: Jupiter's own progress field put the curve at a few percent sold when the
+price said 90%, and the 5 minutes before the "crossing" traded less volume than the net buying that move would need
+(impossible on a standard curve). These are other curve designs. Only 17% of them graduated, and they lost money.
+
+The app never trades them: it picks curves by Jupiter's progress field and skips any whose supply or market cap
+doesn't fit the standard curve. So the backtest that matches the app keeps real crossings only: the volume is
+consistent with the move (known before entry), and a token that didn't graduate ended where Jupiter says its curve is.
+
+| Cohort | Trades | Mean, low cost | Mean, high cost | p (low) | p (high) | Graduated |
+|---|---|---|---|---|---|---|
+| A | 173 | +7.0% | +2.8% | 0.026 | 0.23 | 50% |
+| B | 108 | +16.8% | +12.2% | 0.002 | 0.022 | 57% |
+| C | 264 | +5.9% | +1.7% | 0.025 | 0.30 | 49% |
+| D (holdout) | 228 | +6.2% | +2.0% | 0.019 | 0.24 | 52% |
+| All four | 773 | +7.7% | +3.5% | <0.001 | 0.021 | 51% |
+
+This correction was found after C had failed, so A, B and C can't confirm it. D can.
+
+**Verdict: passed.** Both parts of the bar fixed before D was opened held. D alone made +6.2% a trade at low cost
+(p = 0.019) and +2.0% at high cost; all four cohorts pooled made +3.5% a trade at high cost (p = 0.021). As committed
+in advance, the graduation play now runs by default in paper mode. Live mode leaves it off until it is switched on, and
+live buys still wait for the paper record.
+
+### Robustness
+
+How much to trust it:
+
+- **D at high cost is not significant on its own** (p = 0.24). The pass rests on D at low cost and on the four
+  cohorts pooled at high cost.
+- **The correction carries the result.** On every token (the original rule), D made +0.3% / -3.6%. Which tokens count
+  matters, and the second check is after the fact: it can only drop tokens that did not graduate. It dropped 50 that
+  passed the volume check across the four cohorts (about -22% a trade). For two thirds of them the price put the curve
+  more than 30 points fuller than Jupiter's own progress field, the mark of a different curve design that the app's
+  live check skips. With the volume check alone (known before entry), D made +3.7% / -0.3% and the four cohorts +5.9% /
+  +1.8% (p = 0.15 at high cost), which would not have passed. So the result depends on the app skipping those
+  tokens as they happen, which is what its consistency check is for. Its paper record will show whether it does.
+- **A minority pays for the rest.** 44% of trades win at high cost and the median trade loses 23%. Without the 5 best
+  of 773 trades the pooled high-cost mean falls from +3.5% to +1.1%; without the 10 best, to 0.0%.
+- **Late stops.** Filling every stop 3% or 5% worse: pooled +2.6% / +1.9% at high cost, D +1.1% / +0.4%.
+- **A filter to test next.** Only buying when the 5 minutes up to the crossing traded $4k to $8k (found by searching
+  A, B and C together) made +10.5% / +6.1% on D (88 trades, p = 0.053 at high cost). Promising, but it was found by
+  searching and one confirmation at the edge of significance is thin, so the app doesn't use it yet.
+- **The app's own paper plays so far:** 9 closed. 5 graduated (four gained 30-51%, one broke even), 4 hit the curve
+  stop (-33% to -36%); +0.023 SOL net. Far too few to judge either way.
+
+### What can still go wrong
+
+- **Thin edge, fat tails.** Fewer than half the trades win and the median trade loses; the profit comes from tokens
+  that graduate and keep rising. A run of stalls is normal and can last days.
+- **Costs decide it.** The play earns about 4 points a trade less at 4% a side than at 2%. The app's paper mode sits
+  between the two; real fills behind other buyers in a fast curve may not.
+- **Stops fill late.** The first paper stops in the app lost 33-36%, not the 28-31% the backtest assumes, because a
+  falling curve keeps falling between the trigger and the fill. Filling every stop 5% worse costs the play about 1.5
+  points a trade.
+- **Four days of one market.** All cohorts come from December 7-10, 2026. Pump.fun changes fees and mechanics, and
+  other bots can crowd the same trade.
+
+## Round 2: trend following on large tokens (failed)
+
+Daily breakout and moving-average rules on 22 large Solana-ecosystem and major tokens (Binance public archive).
+Chosen on 2020-2023 (best: 30-day breakout in, 15-day breakdown out, Sharpe 1.78 on SOL, BTC, ETH, RAY and HNT).
+From 2024 on, across all 22 tokens: Sharpe 0.04, -10% in USD, and negative measured in SOL. Rejected.
+
+## What changed in the app in round 2
+
+1. **The graduation play** ([STRATEGY.md](STRATEGY.md#the-graduation-play)), a second strategy next to the main one
+   with its own slots, size and daily cap. On by default in paper mode; off in live mode until switched on there, and
+   live buys still wait for the paper record. The switch in the app wins over the defaults.
+2. **Only standard curves.** Tokens with more than 1 billion supply, or whose market cap doesn't fit Jupiter's
+   progress field, are skipped and counted on the card. The backtest's losses on such tokens are why.
+3. **Tested size.** A play is always `GRADUATION_POSITION_SOL`; the "caution" regime, which reads the main strategy's
+   tokens, doesn't halve it. A SOL crash (risk-off) still stops new plays.
+4. **Graduation from two sources.** Jupiter reports a graduation 2 to 14 seconds late; PumpPortal's migration event
+   is used when it comes first.
+
+## Where this leaves the bot
+
+The main strategy has no proven edge and keeps learning in paper mode. The graduation play passed one test fixed in
+advance; its paper record in the app is the next one, with real quotes at the moment of each decision. Live buying
+stays locked until the paper record passes the go-live checklist, and any live funds should be an amount you can
+lose entirely.
