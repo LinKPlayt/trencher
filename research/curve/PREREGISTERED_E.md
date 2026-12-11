@@ -108,3 +108,39 @@ This replaces the "Rule 1 on its own" consequence above, which judged S3 with th
 keeping the play on harder, never easier. A rule that fails is not re-tuned on E.
 
 Run: `python3 fills.py E=<cohort E folder>`.
+
+## Second amendment (also before cohort E was opened)
+
+While the download was still running, one more exploration on cohorts A to D (`speed.py`-style: single features known
+at the crossing, scored with the mid fill) found a second candidate:
+
+**R4:**
+- R3's entry level and exits (cross 95%, stop 15%, sell at graduation, 60-minute limit), without the volume band;
+- only when the curve went from 50% to 95% within about a minute: the crossing candle starts at most 1 minute after
+  the first candle that closed at or above 50%.
+
+On A to D (n = 186):
+- mid fill, app cost: +7.7% a trade, positive in every cohort (A +8.6%, B +19.3%, C +4.3%, D +5.3%);
+- close fill, app cost: +2.2%;
+- 66% graduated.
+
+It came from about 45 feature cells, and a few cells positive in all four cohorts is what chance alone would give.
+Like R3, only E can test it.
+
+**Bar for the new rules.** R3 and R4 now share the 0.05: each needs **p < 0.025** with the mid fill at app cost, plus
+a positive mean with the close fill. This tightens R3's bar above, and it can only make a pass harder. R1 and R2
+keep their bar.
+
+**Order of decision:**
+1. R3
+2. R4
+3. R2
+4. R1
+5. Otherwise off by default.
+
+The first rule that passes sets the play.
+
+**Measuring R4 in the app.** It needs the token's recent 1-minute chart (one extra free Jupiter request per signal) to
+see when the curve passed 50%.
+
+Run: `python3 fills.py E=<cohort E folder>` (R4 and the new p bars are in `fills.py`, committed with this text).

@@ -13,6 +13,8 @@ Rules (all on "real by both": the volume check at the crossing, known before ent
   R2  R1 when vol5 (USD volume of the crossing candle and the 5 before it) is $4k to $8k
   R3  cross 95%, stop 15%, sell at the open of the first minute starting at or after graduation, 60-minute limit,
       vol5 $4k to $8k at the 95% crossing (found by searching cohorts A to D, so only E can test it)
+  R4  R3's entry level and exits, without the band, when the curve went from 50% to 95% fast: the crossing candle
+      starts at most 1 minute after the first candle that closed at or above 50% (also found on A to D)
 
 Usage: python3 fills.py E=dirE [ALL=dirA,dirB,...]   (a group named E also prints the pre-registered verdict)"""
 import json, os, sys
@@ -25,11 +27,14 @@ RULES = {
     'R1': dict(X=0.9, stop=0.25, exit_delay=1, band=None),
     'R2': dict(X=0.9, stop=0.25, exit_delay=1, band=(4000, 8000)),
     'R3': dict(X=0.95, stop=0.15, exit_delay=0, band=(4000, 8000)),
+    'R4': dict(X=0.95, stop=0.15, exit_delay=0, band=None, max_rise_min=1),
 }
+# The new candidates (found on A to D) share the 0.05 among themselves: each needs p < 0.025.
+P_BAR = {'R1': 0.05, 'R2': 0.05, 'R3': 0.025, 'R4': 0.025}
 FILLS = ('stop', 'mid', 'close')
 
 
-def sim(m, tk, X, stop, exit_delay, band, cost, fill, max_wait=60):
+def sim(m, tk, X, stop, exit_delay, band, cost, fill, max_wait=60, max_rise_min=None):
     """One trade's return, or None (never crossed, missed, failed a check, or no candle to price the exit)."""
     prog = m.progress(tk['c']); t, o, c, l, grad = tk['t'], tk['o'], tk['c'], tk['l'], tk['grad']
     hit = np.where(prog >= X)[0]
@@ -37,6 +42,7 @@ def sim(m, tk, X, stop, exit_delay, band, cost, fill, max_wait=60):
     i = hit[0]
     if prog[i] >= 0.995 or churn(m, tk, i) < 0.9: return None
     if band is not None and not (band[0] <= tk['v'][max(0, i - 5):i + 1].sum() <= band[1]): return None
+    if max_rise_min is not None and (t[i] - t[np.where(prog >= 0.5)[0][0]]) / 60 > max_rise_min: return None
     j = i + 1
     if j >= len(t): return None
     t0, px0 = t[j], o[j]
@@ -92,12 +98,13 @@ def verdict(res, boot):
         mid, close = res.get((rn, 'mid', 'app')), res.get((rn, 'close', 'app'))
         if not mid or not close: return False, 'no trades'
         sm, sc = stats(mid, boot), stats(close, boot)
-        passed = sm['mean'] > 0 and sm['p'] < 0.05 and sc['mean'] > 0
+        passed = sm['mean'] > 0 and sm['p'] < P_BAR[rn] and sc['mean'] > 0
         return passed, f"mid@app {sm['mean']*100:+.1f}% (p={sm['p']:.3f}), close@app {sc['mean']*100:+.1f}%"
     out = {rn: ok(rn) for rn in RULES}
     for rn, (passed, why) in out.items():
         print(f'  {rn}: {"PASS" if passed else "fail"}  {why}')
     if out['R3'][0]: return 'R3 passes: the play switches to R3 and stays on by default in paper mode'
+    if out['R4'][0]: return 'R4 passes: the play switches to R4 and stays on by default in paper mode'
     if out['R2'][0]: return 'R2 passes: the play adopts the volume band and stays on by default in paper mode'
     if out['R1'][0]: return 'R1 passes: the play stays as it is, on by default in paper mode'
     return 'no rule passes with realistic fills: the play goes off by default (still available as a setting)'
