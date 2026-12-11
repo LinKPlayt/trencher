@@ -12,7 +12,7 @@ It runs locally under Node, or fully on **Cloudflare**: a Worker plus a Durable 
 
 > **Status:** feature-complete for paper trading, with live execution behind explicit guard rails. **Default is paper mode:** real market data and real Jupiter quotes, simulated fills.
 
-> ⚠️ Meme coins are extremely high risk, and no filter or strategy guarantees profit. Most of these tokens go to zero. A study of 3,043 pump.fun graduations found no entry rule or model that made money out of sample after costs. The one strategy that passed a test fixed in advance, the graduation play (on by default in paper mode), has a thin edge that a minority of big winners carries ([docs/RESEARCH.md](docs/RESEARCH.md)). Run in paper mode until the go-live checklist passes; live mode buys nothing until it does. Then use a dedicated wallet holding only money you can afford to lose.
+> ⚠️ Meme coins are extremely high risk, and no filter or strategy guarantees profit. Most of these tokens go to zero. A study of 3,043 pump.fun graduations found no entry rule or model that made money out of sample after costs. A second study of the end of the pump.fun bonding curve found a rule (the graduation play) that passed one test fixed in advance, then failed the next once stopped trades were priced the way they really fill; it is off by default ([docs/RESEARCH.md](docs/RESEARCH.md)). Run in paper mode until the go-live checklist passes; live mode buys nothing until it does. Then use a dedicated wallet holding only money you can afford to lose.
 
 ## Quick start (local)
 
@@ -77,7 +77,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
    - Exits: the take-profit ladder, break-even stop, trailing stop, liquidity-drop exit, stale and max-hold exits, and the rug-feed emergency exit.
    - Measurement: the journal and shadow outcomes, filter quality, and the go-live checklist.
 8. **Market regime:** entries are halved when SOL is falling or the launch market is cold, and stopped when SOL crashes (SOL/USD from Jupiter's free price API).
-9. **Graduation play:** a second strategy next to the main one, on by default in paper mode. It buys a pump.fun token when its bonding curve passes 90% sold (from Jupiter's free token API) and sells a minute after it graduates, with a 25% curve stop and a 60-minute limit. It has its own slots and daily cap. See [docs/STRATEGY.md](docs/STRATEGY.md#the-graduation-play).
+9. **Graduation play:** a second strategy next to the main one, off by default (it failed its last holdout test; see below). It buys a pump.fun token when its bonding curve passes 90% sold (from Jupiter's free token API) and sells a minute after it graduates, with a 25% curve stop and a 60-minute limit. It has its own slots and daily cap. See [docs/STRATEGY.md](docs/STRATEGY.md#the-graduation-play).
 10. **Alerts:** trades, rug exits and kill or loss-limit events go to the iPhone app as push notifications, and optionally to Discord, Slack or Telegram.
 
 ## Layout

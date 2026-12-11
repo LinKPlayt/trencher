@@ -32,9 +32,9 @@ enabled = true
 [vars]
 TRADING_MODE = "paper"
 STRATEGY = "momentum"
-# Near-graduation curve trades next to the main strategy (docs/RESEARCH.md, round 2). Unset: on in paper mode, off in
-# live mode. The on/off switch in the app wins over both.
-# GRADUATION_PLAY = "false"
+# Near-graduation curve trades next to the main strategy (docs/RESEARCH.md, round 2). Unset: off (it failed its
+# cohort E holdout once stops fill realistically). The on/off switch in the app wins over this.
+# GRADUATION_PLAY = "true"
 # "free" keeps every engine run under the Workers Free plan's 50 outbound requests and trims database
 # writes to fit its 100k rows/day. Set "paid" on Workers Paid for more screenings per run.
 CLOUDFLARE_PLAN = "free"

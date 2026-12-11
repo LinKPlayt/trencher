@@ -128,8 +128,9 @@ const schema = z.object({
    * Buy pump.fun tokens whose bonding curve just crossed GRADUATION_ENTRY_PCT, sell a minute after they graduate.
    * Runs next to the main strategy with its own slots and daily cap; shares the kill switch, pause, daily loss limit
    * and (live) paper-proof gate. Can also be switched on and off in the app.
-   * Unset: on in paper mode (it passed its pre-registered holdout test, research/curve/PREREGISTERED_D.md), off in live
-   * mode until switched on there.
+   * Unset: off. It passed its cohort D holdout only with a backtest that sold stopped trades at exactly the stop price;
+   * with stops filled the way the app's own paper plays fill, it failed the cohort E holdout fixed in advance
+   * (research/curve/PREREGISTERED_E.md, docs/RESEARCH.md). Still available here and in the app, for paper testing.
    */
   GRADUATION_PLAY: z.enum(['true', 'false']).optional().transform((v) => (v === undefined ? undefined : v === 'true')),
   GRADUATION_ENTRY_PCT: z.coerce.number().min(50).max(98).default(90),
@@ -286,7 +287,7 @@ export function loadConfig(rawEnv: Record<string, unknown>) {
       adaptiveMinSamples: p.ADAPTIVE_MIN_SAMPLES,
     },
     graduation: {
-      enabled: p.GRADUATION_PLAY ?? p.TRADING_MODE === 'paper',
+      enabled: p.GRADUATION_PLAY ?? false,
       entryPct: p.GRADUATION_ENTRY_PCT,
       stopPct: p.GRADUATION_STOP_PCT,
       maxMinutes: p.GRADUATION_MAX_MINUTES,

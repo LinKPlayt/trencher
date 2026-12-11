@@ -144,3 +144,26 @@ The first rule that passes sets the play.
 see when the curve passed 50%.
 
 Run: `python3 fills.py E=<cohort E folder>` (R4 and the new p bars are in `fills.py`, committed with this text).
+
+## Result (added after cohort E was scored)
+
+Cohort E: every pump.fun launch from Dec 6 11:25 to Dec 7 11:24 UTC, 39,539 launches, 680 graduations.
+
+**The deciding test** (`python3 fills.py E=<cohort E>`), at app cost:
+
+| Rule | Trades | mid fill | close fill | Verdict |
+| --- | --- | --- | --- | --- |
+| R3 | 60 | −3.1% (p = 0.770) | −8.9% | fail |
+| R4 | 59 | −2.5% (p = 0.718) | −8.2% | fail |
+| R2 | 98 | −0.3% (p = 0.514) | −8.4% | fail |
+| R1 | 221 | −4.0% (p = 0.861) | −10.4% | fail |
+
+No rule passes: **the play goes off by default**, still available as a setting.
+
+**The original rules, as written** (`realcross.py`, `robust.py`; stops at the stop price):
+- Rule 1, real by both: +5.0% at low cost (p = 0.054), +0.9% at high cost. Pre-registered S3 on every token: +0.8%
+  and −3.2%.
+- Rule 2, the volume band: E alone +10.6% at low cost (p = 0.001) and +6.3% at high cost; D + E pooled +6.2% at high
+  cost (p = 0.007). This passes the original bar. With realistic stop fills it loses money (above), and the amendment
+  made those fills decide.
+- A to E pooled, Rule 1 real by both: +7.1% at low cost, +2.9% at high cost (p = 0.030), n = 994.

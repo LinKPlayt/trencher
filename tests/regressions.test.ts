@@ -118,10 +118,11 @@ describe('Round 3 fixes', () => {
     [a, restarted].forEach((x) => x.engine.stop());
   });
 
-  it('runs the graduation play by default in paper mode only (it passed its holdout test; live needs a choice)', async () => {
+  it('leaves the graduation play off unless chosen (it failed its cohort E holdout with realistic stop fills)', async () => {
     const { loadConfig } = await import('../src/config.js');
-    expect(loadConfig({}).graduation.enabled).toBe(true);
-    expect(loadConfig({ GRADUATION_PLAY: '' }).graduation.enabled).toBe(true);
+    expect(loadConfig({}).graduation.enabled).toBe(false);
+    expect(loadConfig({ GRADUATION_PLAY: '' }).graduation.enabled).toBe(false);
+    expect(loadConfig({ GRADUATION_PLAY: 'true' }).graduation.enabled).toBe(true);
     expect(loadConfig({ GRADUATION_PLAY: 'false' }).graduation.enabled).toBe(false);
     expect(loadConfig({ TRADING_MODE: 'live' }).graduation.enabled).toBe(false);
     expect(loadConfig({ TRADING_MODE: 'live', GRADUATION_PLAY: 'true' }).graduation.enabled).toBe(true);

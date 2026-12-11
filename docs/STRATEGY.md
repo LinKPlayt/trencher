@@ -82,12 +82,16 @@ The ladder plus the break-even stop is the core idea. Once the first take-profit
 
 ## The graduation play
 
-A second, independent strategy (`GRADUATION_PLAY`, or Settings → Graduation play in the app). On by default in paper
-mode, off in live mode until switched on; the switch in the app wins over both. It doesn't use the filters or the
-decision maker above. It trades the end of a pump.fun bonding curve: the curve's price rises steeply
-as it fills, and a token bought at 90% sold is worth about 1.65x if the curve completes. It passed a holdout test
-fixed in advance (+6.2% a play at 2% costs a side, +2.0% at 4%), but the edge is thin and most plays lose:
-[RESEARCH.md](RESEARCH.md#round-2-the-graduation-play).
+A second, independent strategy (`GRADUATION_PLAY`, or Settings → Graduation play in the app). **Off by default**;
+the switch in the app wins over the setting. It doesn't use the filters or the decision maker above. It trades the
+end of a pump.fun bonding curve: the curve's price rises steeply as it fills, and a token bought at 90% sold is worth
+about 1.65x if the curve completes.
+
+**It is not proven.** It passed the cohort D holdout (+6.2% a play at 2% costs a side), but that backtest sold every
+stopped trade at exactly the stop price. Curves often fall through a stop inside one minute, and the app's own paper
+plays lose about 37% when stopped. With stops filled that way, it failed the cohort E holdout fixed in advance
+(−4.0% a play at the app's paper cost), and so did three refinements tested with it:
+[RESEARCH.md](RESEARCH.md#cohort-e-the-play-fails-with-realistic-stop-fills). It stays here for paper testing.
 
 - **Signal:** every full loop, two requests to Jupiter's free token API list pump.fun curves between 78% and 99.5%
   sold that traded in the last 5 minutes. A token is bought when its curve has **just crossed** `GRADUATION_ENTRY_PCT`

@@ -4,10 +4,12 @@ An honest record of the search for a pump.fun trading strategy that is **profita
 
 - **Round 1, trading tokens after they graduate: nothing worked.** Every rule and model that looked good on the data
   it was built on lost money on later data it had not seen.
-- **Round 2, the end of the bonding curve: the graduation play passed.** Buying when a curve passes 90% sold and
-  selling a minute after it graduates passed a test whose rule and pass bar were written down before the data was
-  opened: +6.2% a trade at 2% costs a side and +2.0% at 4%, on a fresh day of 42,290 launches. The edge is thin and
-  rests on a minority of big winners. It now runs by default in paper mode.
+- **Round 2, the end of the bonding curve: the graduation play passed one test, then failed the next.** Buying when
+  a curve passes 90% sold and selling a minute after it graduates passed a test whose rule and pass bar were written
+  down before the data was opened (cohort D: +6.2% a trade at 2% costs a side). But that backtest sold every stopped
+  trade at exactly the stop price, and curves often fall straight through a stop. Scored with stops filled the way
+  the app's own paper plays fill, the edge is gone on every cohort pooled, and on a fifth day (cohort E, rules and
+  bar fixed in advance) the play and three refinements all lost money. **It is off by default.**
 
 No backtest can prove future profit. The bar used here: a positive average trade on held-out data after realistic
 costs, with a bootstrap p-value under 0.05. In round 2 the rule and the bar were also fixed before each holdout was
@@ -145,13 +147,14 @@ And one thing that helps: right after graduation, the new pool's price is often 
 
 ### Data
 
-Every pump.fun launch in four back-to-back windows, dead tokens included (the pump.fun mint authority signs every
+Every pump.fun launch in five back-to-back windows, dead tokens included (the pump.fun mint authority signs every
 create, so listing its transactions gives an unbiased census). For each: Jupiter's record of whether and when it
 graduated, and 1-minute USD candles converted to SOL. Only SOL-quoted curves are used (some curves are quoted in
 other tokens and follow a different formula).
 
 | Cohort | Launched (UTC) | Launches | Role |
 |---|---|---|---|
+| E | Dec 6 11:25 to Dec 7 11:24 | 39,539 | Fourth holdout, rules fixed in advance |
 | D | Dec 7 11:25 to Dec 8 11:24 | 42,290 | Third holdout, rules fixed in advance |
 | C | Dec 8 11:26 to Dec 9 11:24 | 48,785 | Second holdout, rules fixed in advance |
 | B | Dec 9 11:10 to Dec 9 22:10 | 20,158 | First holdout, rules fixed in advance |
@@ -172,6 +175,10 @@ The app's paper mode charges about 3.3% a side (the quote, plus 1.5% extra slipp
    **S3 failed it.**
 4. Looking into why, found that the backtest was trading tokens the app never would (below), corrected for it, and
    before opening D fixed the corrected rule and a new bar ([`PREREGISTERED_D.md`](../research/curve/PREREGISTERED_D.md)).
+   **It passed.**
+5. Found that the simulator's stops were too kind (below). Before opening E, fixed the original tests, stricter ones
+   with realistic stop fills that decide what the app does, and three refinements
+   ([`PREREGISTERED_E.md`](../research/curve/PREREGISTERED_E.md)). **Everything failed the deciding test.**
 
 The simulator buys at the open of the minute after the first close at or above 90% (never at a price already seen);
 a token that graduates before that open is a miss, not a trade; the stop fills at the stop price, or at the open
@@ -185,10 +192,11 @@ when the price gapped through it; the exit is the open of the first minute at le
 | B (holdout) | 175 | +8.6% | +4.3% | 0.015 | 42% | 43% |
 | C (holdout) | 425 | +2.1% | -1.9% | 0.20 | 34% | 34% |
 | D (holdout) | 360 | +0.3% | -3.6% | 0.45 | 35% | 36% |
+| E (holdout) | 349 | +0.8% | -3.2% | 0.38 | 36% | 37% |
 
 C failed its bar (it needed p < 0.05 at low cost and a positive mean at high cost), and so did B and C pooled at high
 cost (-0.0%, p = 0.51).
-D's row is reported for comparison; D was judged on the corrected rule below.
+D's and E's rows are reported for comparison; they were judged on the corrected rule below.
 
 ### What the backtest got wrong: crossings that weren't
 
@@ -208,13 +216,16 @@ consistent with the move (known before entry), and a token that didn't graduate 
 | C | 264 | +5.9% | +1.7% | 0.025 | 0.30 | 49% |
 | D (holdout) | 228 | +6.2% | +2.0% | 0.019 | 0.24 | 52% |
 | All four | 773 | +7.7% | +3.5% | <0.001 | 0.021 | 51% |
+| E (holdout) | 221 | +5.0% | +0.9% | 0.054 | 0.38 | 53% |
+| All five | 994 | +7.1% | +2.9% | <0.001 | 0.030 | 52% |
+
+These numbers sell a stopped trade at exactly the stop price. The next sections show why that is too kind.
 
 This correction was found after C had failed, so A, B and C can't confirm it. D can.
 
-**Verdict: passed.** Both parts of the bar fixed before D was opened held. D alone made +6.2% a trade at low cost
+**Verdict on D: passed.** Both parts of the bar fixed before D was opened held. D alone made +6.2% a trade at low cost
 (p = 0.019) and +2.0% at high cost; all four cohorts pooled made +3.5% a trade at high cost (p = 0.021). As committed
-in advance, the graduation play now runs by default in paper mode. Live mode leaves it off until it is switched on, and
-live buys still wait for the paper record.
+in advance, the graduation play then ran by default in paper mode. Cohort E reversed that (below).
 
 ### Robustness
 
@@ -234,11 +245,71 @@ How much to trust it:
 - **Late stops.** Filling every stop 3% or 5% worse: pooled +2.6% / +1.9% at high cost, D +1.1% / +0.4%.
 - **A filter to test next.** Only buying when the 5 minutes up to the crossing traded $4k to $8k (found by searching
   A, B and C together) made +10.5% / +6.1% on D (88 trades, p = 0.053 at high cost). Promising, but it was found by
-  searching and one confirmation at the edge of significance is thin, so the app doesn't use it yet.
-- **The app's own paper plays so far** (about 3 hours, real quotes): 31 closed, -3.6% a play, -0.11 SOL. 15
-  graduated (+33% on average), 14 hit the curve stop (median -33%, one gapped through to -90%), 2 were sold on rug
-  alerts. One standard error is about 8 points, so this neither confirms nor refutes the backtest: that takes a few
-  hundred plays.
+  searching and one confirmation at the edge of significance is thin, so the app doesn't use it yet. (On E it held
+  up with the old stop fill, +6.3% at high cost, and lost money with realistic ones: below.)
+- **The app's own paper plays** (a local run, real quotes at each check): 34 closed, -6.5% a play, -0.22 SOL. 16
+  graduated (+29% on average), 14 hit the curve stop (-37% on average, median -33%, the worst -90%), 3 were sold on
+  rug alerts (-61% on average), 1 timed out. Too few to judge on their own, but their stopped trades are what showed
+  the backtest's stops were too kind.
+
+### What the D pass missed: stops that fill late
+
+The simulator sold a stopped trade at exactly the stop price whenever a 1-minute low touched it. A curve can fall
+through a stop inside one minute: a dev selling the bag is one transaction. So in the backtest no losing trade lost
+more than 40%. The app's paper plays, priced with real quotes at each check, lose about 37% on average when stopped,
+and a stop can fill at -90%.
+
+Scored again with two fills nearer the truth (`research/curve/fills.py`):
+- **close:** if the stop minute ended below the stop, the sale is at that minute's close;
+- **mid:** halfway between the stop price and that close, which puts losing trades near the app's own.
+
+| Real by both, at the app's paper cost (3.3% a side) | stop price (as before) | mid | close |
+|---|---|---|---|
+| D, 228 trades | +3.5% | -1.3% | -6.1% |
+| A to D, 773 trades | +5.0% (p = 0.002) | -0.6% | -6.2% |
+
+With realistic stops, the graduation play's edge on cohorts A to D is gone. The D test was passed fairly, but on a
+simulator that was too kind to losing trades.
+
+### Cohort E: the play fails with realistic stop fills
+
+Before cohort E was opened, its test was fixed in writing: the original rules and bars, plus an amendment that lets
+realistic stop fills decide what the app does ([`PREREGISTERED_E.md`](../research/curve/PREREGISTERED_E.md)). A rule
+passes if, at the app's paper cost, its mean trade is above zero with the mid fill (bootstrap p under 0.05, or under
+0.025 for rules found by searching) and above zero with the close fill. Four rules, decided in the order R3, R4, R2,
+R1, otherwise off:
+
+- **R1:** the base play (buy on crossing 90%, 25% stop, sell a minute after graduation).
+- **R2:** R1, only when the 6 minutes up to the crossing traded $4k to $8k.
+- **R3:** buy on crossing 95% with that volume band, 15% stop, sell at graduation. Found by searching A to D.
+- **R4:** R3's entry and exits without the band, only when the curve went from 50% to 95% within about a minute.
+  Found by searching A to D.
+
+| Cohort E, app cost | Trades | stop price | mid (decides) | close | Verdict |
+|---|---|---|---|---|---|
+| R1 | 221 | +2.4% | -4.0% (p = 0.86) | -10.4% | fail |
+| R2 | 98 | +7.8% | -0.3% (p = 0.51) | -8.4% | fail |
+| R3 | 60 | +2.6% | -3.1% (p = 0.77) | -8.9% | fail |
+| R4 | 59 | +3.2% | -2.5% (p = 0.72) | -8.2% | fail |
+
+**Verdict: no rule passes, so the graduation play is off by default.** It stays in the app as a setting.
+
+The original, optimistic-fill bars were also run as written. Rule 1 stayed above zero at low cost (+5.0%, p = 0.054).
+Rule 2, the volume band, passed both parts of its original bar: E alone +10.6% at low cost (p = 0.001) and +6.3% at high
+cost; D and E pooled +6.2% at high cost (p = 0.007). That pass rests entirely on stops filling at the stop price. With
+realistic fills R2 loses money on E. The amendment, written before E was opened, made those fills decide.
+
+What the five cohorts say together, with the mid fill at the app's cost (in time order, oldest first):
+
+| Rule | E (Dec 6) | D (Dec 7) | C (Dec 8) | B (Dec 9) | A (Dec 9-10) | All five |
+|---|---|---|---|---|---|---|
+| R1 | -4.0% | -1.3% | -3.4% | +9.1% | -1.5% | -1.4% (n = 994) |
+| R2 | -0.3% | -0.7% | +2.8% | +22.1% | +7.9% | +4.5% (n = 446, p = 0.056) |
+| R3 | -3.1% | +1.7% | +6.4% | +21.4% | +14.1% | +6.2% (n = 270) |
+| R4 | -2.5% | +5.3% | +4.3% | +19.3% | +8.6% | +5.2% (n = 245) |
+
+The refinements look good where they were found (A to D, and above all B) and fail on the one day they were not.
+Pooled numbers that include the cohorts a rule was found on can't confirm it.
 
 ### What can still go wrong
 
@@ -246,10 +317,8 @@ How much to trust it:
   that graduate and keep rising. A run of stalls is normal and can last days.
 - **Costs decide it.** The play earns about 4 points a trade less at 4% a side than at 2%. The app's paper mode sits
   between the two; real fills behind other buyers in a fast curve may not.
-- **Stops fill late.** The app's paper stops lost a median 33%, against about 31% at high cost in the backtest, and
-  a falling curve can gap far past the stop (one paper stop filled at -90%). Filling every stop 5% worse costs the play
-  about 1.5 points a trade.
-- **Four days of one market.** All cohorts come from December 7-10, 2026. Pump.fun changes fees and mechanics, and
+- **Stops fill late.** This is what sank it: see the two sections above.
+- **Five days of one market.** All cohorts come from December 6-10, 2026. Pump.fun changes fees and mechanics, and
   other bots can crowd the same trade.
 
 ## Round 2: trend following on large tokens (failed)
@@ -261,8 +330,8 @@ From 2024 on, across all 22 tokens: Sharpe 0.04, -10% in USD, and negative measu
 ## What changed in the app in round 2
 
 1. **The graduation play** ([STRATEGY.md](STRATEGY.md#the-graduation-play)), a second strategy next to the main one
-   with its own slots, size and daily cap. On by default in paper mode; off in live mode until switched on there, and
-   live buys still wait for the paper record. The switch in the app wins over the defaults.
+   with its own slots, size and daily cap. On by default in paper mode after cohort D; **off by default since cohort
+   E**. The switch in the app wins over the default, and live buys wait for the play's own paper record.
 2. **Only standard curves.** Tokens with more than 1 billion supply, or whose market cap doesn't fit Jupiter's
    progress field, are skipped and counted on the card. The backtest's losses on such tokens are why.
 3. **Tested size.** A play is always `GRADUATION_POSITION_SOL`; the "caution" regime, which reads the main strategy's
@@ -272,7 +341,11 @@ From 2024 on, across all 22 tokens: Sharpe 0.04, -10% in USD, and negative measu
 
 ## Where this leaves the bot
 
-The main strategy has no proven edge and keeps learning in paper mode. The graduation play passed one test fixed in
-advance; its paper record in the app is the next one, with real quotes at the moment of each decision. Live buying
-stays locked until the paper record passes the go-live checklist, and any live funds should be an amount you can
-lose entirely.
+No strategy here has proven itself profitable. The main strategy has no proven edge and keeps learning in paper mode.
+The graduation play passed one test fixed in advance and failed the next once stops were priced realistically; it is
+off by default and can be switched on for paper testing, where its own record is kept apart from the main strategy's.
+Live buying stays locked until a strategy's paper record passes the go-live checklist, and any live funds should be an
+amount you can lose entirely.
+
+Searching the same five days again would mostly find noise: every refinement found by searching has failed on the
+next day it met. A new idea would need a new holdout, fixed in advance and scored with realistic stop fills.

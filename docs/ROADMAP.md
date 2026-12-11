@@ -148,7 +148,7 @@ Each phase must work, be tested, and run in paper mode before the next one start
 
 ## Phase 23: The graduation play
 - [x] A second strategy next to the main one: buy a pump.fun token when its bonding curve has just crossed 90% sold, sell a minute after it graduates, 25% curve stop, 60-minute limit ([STRATEGY.md](STRATEGY.md#the-graduation-play), research in [RESEARCH.md](RESEARCH.md#round-2-the-graduation-play))
-- [x] On by default in paper mode: it passed its third holdout test, fixed in advance (fresh day of launches: +6.2% a play at 2% costs a side, +2.0% at 4%). Off in live mode until switched on, and live buys still wait for the paper record
+- [x] Was on by default in paper mode after passing its third holdout test (cohort D: +6.2% a play at 2% costs a side)
 - [x] Its own slots, size and daily cap; it shares the kill switch, pause, daily loss limit and market risk-off. In live mode it waits for its own paper record, separately from the main strategy's. The main strategy's limits leave plays out, and plays don't block the main strategy
 - [x] Tokens on other curve designs (supply over 1 billion, or a market cap that doesn't fit the reported progress) are skipped and counted on the card; one with 2 billion supply had no sell route
 - [x] The play's daily cap is spread over the day (at most 1/24th in any hour): signals come about 20 an hour, and a cap used up after midnight UTC left a record of one time of day
@@ -159,6 +159,13 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Insights and the daily recap split results by strategy; positions carry a play label; the card notes skipped curves and a full Jupiter list
 - [x] Play token icons from Jupiter show in the app (the dashboard's content security policy blocked them)
 - [x] Research: four back-to-back cohorts of every pump.fun launch, rules and pass bars written down before each holdout was opened (`research/curve/`)
+
+## Phase 24: The graduation play, re-tested
+- [x] Found that the backtest sold stopped trades at exactly the stop price; the app's paper plays lose about 37% when stopped. Re-scored with stops filled at the stop minute's close, and halfway between (`research/curve/fills.py`)
+- [x] Cohort E holdout, rules and bars fixed before it was opened (`PREREGISTERED_E.md`): the base play and three refinements (a volume band, a 95% entry, a fast-rise filter) all lose money with realistic stop fills
+- [x] The play is **off by default**; still available as a setting and in the app, for paper testing
+- [x] A restart no longer re-signals tokens the play already holds or traded
+- [x] Signals record Jupiter's 5-minute volume at entry (`entryVolume5mUsd`), to compare live behaviour with the backtest
 
 ## Next
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
