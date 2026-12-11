@@ -235,8 +235,10 @@ How much to trust it:
 - **A filter to test next.** Only buying when the 5 minutes up to the crossing traded $4k to $8k (found by searching
   A, B and C together) made +10.5% / +6.1% on D (88 trades, p = 0.053 at high cost). Promising, but it was found by
   searching and one confirmation at the edge of significance is thin, so the app doesn't use it yet.
-- **The app's own paper plays so far:** 9 closed. 5 graduated (four gained 30-51%, one broke even), 4 hit the curve
-  stop (-33% to -36%); +0.023 SOL net. Far too few to judge either way.
+- **The app's own paper plays so far** (about 3 hours, real quotes): 31 closed, -3.6% a play, -0.11 SOL. 15
+  graduated (+33% on average), 14 hit the curve stop (median -33%, one gapped through to -90%), 2 were sold on rug
+  alerts. One standard error is about 8 points, so this neither confirms nor refutes the backtest: that takes a few
+  hundred plays.
 
 ### What can still go wrong
 
@@ -244,9 +246,9 @@ How much to trust it:
   that graduate and keep rising. A run of stalls is normal and can last days.
 - **Costs decide it.** The play earns about 4 points a trade less at 4% a side than at 2%. The app's paper mode sits
   between the two; real fills behind other buyers in a fast curve may not.
-- **Stops fill late.** The first paper stops in the app lost 33-36%, not the 28-31% the backtest assumes, because a
-  falling curve keeps falling between the trigger and the fill. Filling every stop 5% worse costs the play about 1.5
-  points a trade.
+- **Stops fill late.** The app's paper stops lost a median 33%, against about 31% at high cost in the backtest, and
+  a falling curve can gap far past the stop (one paper stop filled at -90%). Filling every stop 5% worse costs the play
+  about 1.5 points a trade.
 - **Four days of one market.** All cohorts come from December 7-10, 2026. Pump.fun changes fees and mechanics, and
   other bots can crowd the same trade.
 
