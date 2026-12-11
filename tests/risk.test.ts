@@ -198,6 +198,32 @@ describe('RiskManager: exits', () => {
   });
 });
 
+describe('graduation play limits', () => {
+  it('spreads the daily cap over the day: at most 1/24th of it in any hour', async () => {
+    const { openDb } = await import('../src/store/db.js');
+    const { Portfolio } = await import('../src/portfolio/portfolio.js');
+    const { RiskManager } = await import('../src/risk/riskManager.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { GRADUATION_STRATEGY } = await import('../src/strategy/graduation.js');
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'paper', 10);
+    const risk = new RiskManager(loadConfig({}).risk);
+    const lim = { strategy: GRADUATION_STRATEGY, maxOpen: 5, maxEntriesPerDay: 40, sizeSol: 0.1 };
+    const now = Date.parse('2026-12-11T12:30:00Z');
+    pf.open({ mint: 'A', symbol: 'A', tokensRaw: 1000n, costSol: 0.1, openedAt: now - 50 * 60_000, strategy: GRADUATION_STRATEGY });
+    pf.close('A', 0.12, 'test', { at: now - 45 * 60_000 });
+    // Main-strategy entries don't count against the play.
+    pf.open({ mint: 'M', symbol: 'M', tokensRaw: 1000n, costSol: 0.1, openedAt: now - 10 * 60_000, strategy: 'momentum-v2' });
+    expect(risk.canOpenSide(pf, lim, now).ok).toBe(true);
+    pf.open({ mint: 'B', symbol: 'B', tokensRaw: 1000n, costSol: 0.1, openedAt: now - 5 * 60_000, strategy: GRADUATION_STRATEGY });
+    expect(risk.canOpenSide(pf, lim, now)).toMatchObject({ ok: false, reason: '2 in the last hour (the daily cap is spread over the day)' });
+    // Once the first entry is over an hour old, the next one may go.
+    expect(risk.canOpenSide(pf, lim, now + 11 * 60_000).ok).toBe(true);
+    // A small cap still allows one an hour.
+    expect(risk.canOpenSide(pf, { ...lim, maxEntriesPerDay: 5 }, now + 11 * 60_000)).toMatchObject({ ok: false, reason: '1 in the last hour (the daily cap is spread over the day)' });
+  });
+});
+
 describe('live entries wait for paper proof', () => {
   it('blocks new entries until the paper record passes the trading checks, then allows them', async () => {
     const { openDb } = await import('../src/store/db.js');

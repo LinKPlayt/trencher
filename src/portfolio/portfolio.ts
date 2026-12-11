@@ -268,6 +268,12 @@ export class Portfolio {
     return this.sql.get<{ n: number }>(`SELECT COUNT(*) AS n FROM positions WHERE mode = ? AND opened_at >= ?${cond}`, this.mode, startOfUtcDay(now), ...args)?.n ?? 0;
   }
 
+  /** Positions opened since a time, optionally of one strategy only or of every strategy but one. */
+  entriesSince(since: number, f?: StrategyFilter): number {
+    const [cond, args] = strategyWhere(f);
+    return this.sql.get<{ n: number }>(`SELECT COUNT(*) AS n FROM positions WHERE mode = ? AND opened_at >= ?${cond}`, this.mode, since, ...args)?.n ?? 0;
+  }
+
   /** Open positions, optionally of one strategy only or of every strategy but one. */
   openOf(f?: StrategyFilter): readonly Position[] {
     return f ? this.open_.filter((p) => matches(p.strategy, f)) : this.open_;

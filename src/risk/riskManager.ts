@@ -78,6 +78,7 @@ export class RiskManager {
    * Gate for a strategy with its own slots and daily cap (the graduation play). It shares the kill switch, pause,
    * paper-proof gate and daily loss limit with the main strategy, but not the main one's slots, exposure, entry cap
    * or loss-streak pause: a statistical edge needs every signal, and its losses must not pause the other strategy.
+   * Its daily cap is spread evenly: at most 1/24th of it (rounded up) in any hour.
    */
   canOpenSide(pf: Portfolio, lim: SideLimits, now = Date.now()): Gate {
     const blocked = this.shared(pf, now, lim.strategy);
@@ -86,6 +87,10 @@ export class RiskManager {
     const open = pf.openOf(only).length;
     if (open >= lim.maxOpen) return { ok: false, reason: `${open} open (max ${lim.maxOpen})` };
     if (pf.entriesToday(now, only) >= lim.maxEntriesPerDay) return { ok: false, reason: `max entries per day (${lim.maxEntriesPerDay})` };
+    // Spread the daily cap over the day: signals come all day, and a cap used up in the first hours after midnight
+    // would leave a record of one time of day only.
+    const perHour = Math.max(1, Math.ceil(lim.maxEntriesPerDay / 24));
+    if (pf.entriesSince(now - 3_600_000, only) >= perHour) return { ok: false, reason: `${perHour} in the last hour (the daily cap is spread over the day)` };
     if (pf.cashSol - 0.01 < lim.sizeSol) return { ok: false, reason: 'not enough cash' };
     return { ok: true, reason: 'ok' };
   }

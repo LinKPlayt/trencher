@@ -103,13 +103,15 @@ fixed in advance (+6.2% a play at 2% costs a side, +2.0% at 4%), but the edge is
   3. **Time limit:** not graduated after `GRADUATION_MAX_MINUTES` (60).
   4. The kill switch and rug alerts sell plays like any position.
 - **Its own limits:** `GRADUATION_POSITION_SOL` (0.1) per play, `GRADUATION_MAX_OPEN` (2) at once,
-  `GRADUATION_MAX_ENTRIES_PER_DAY` (40). Plays don't use the main strategy's slots, exposure, daily entry cap or
-  losing-streak pause, and the main strategy's trades don't block plays. Shared with the main strategy: the kill
-  switch, pause, `MAX_DAILY_LOSS_SOL` (counting both), market risk-off (a SOL crash), and in live mode
-  `LIVE_MAX_TRADE_SOL`. The live paper-proof gate applies to plays too, but judges the play's own paper record, not
-  the main strategy's (the card shows how many checks pass). A "caution" regime doesn't halve plays: it reads the main strategy's screened tokens,
-  and the play was tested at a fixed size. Tokens on other curve designs (more than 1 billion supply, or a market cap
-  that doesn't fit the reported progress) are skipped and counted on the card.
+  `GRADUATION_MAX_ENTRIES_PER_DAY` (40), spread over the day: at most 1/24th of it (rounded up) in any hour, so the
+  record covers every hour, not just the first few after midnight UTC (signals come about 20 an hour). Plays don't use
+  the main strategy's slots, exposure, daily entry cap or losing-streak pause, and the main strategy's trades don't
+  block plays. Shared with the main strategy: the kill switch, pause, `MAX_DAILY_LOSS_SOL` (counting both), market
+  risk-off (a SOL crash), and in live mode `LIVE_MAX_TRADE_SOL`. The live paper-proof gate applies to plays too, but
+  judges the play's own paper record, not the main strategy's (the card shows how many checks pass). A "caution"
+  regime doesn't halve plays: it reads the main strategy's screened tokens, and the play was tested at a fixed size.
+  Tokens on other curve designs (more than 1 billion supply, or a market cap that doesn't fit the reported progress)
+  are skipped and counted on the card.
 - **Journal:** every signal is recorded as a decision (`graduation-play`), bought or not, with the reason when it
   wasn't. Insights splits results by strategy; the daily recap and the Graduation play card show the play's own.
 - **Settings in the app:** entry level, play size, plays open at once, curve stop and time limit.

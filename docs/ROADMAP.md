@@ -151,6 +151,8 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] On by default in paper mode: it passed its third holdout test, fixed in advance (fresh day of launches: +6.2% a play at 2% costs a side, +2.0% at 4%). Off in live mode until switched on, and live buys still wait for the paper record
 - [x] Its own slots, size and daily cap; it shares the kill switch, pause, daily loss limit and market risk-off. In live mode it waits for its own paper record, separately from the main strategy's. The main strategy's limits leave plays out, and plays don't block the main strategy
 - [x] Tokens on other curve designs (supply over 1 billion, or a market cap that doesn't fit the reported progress) are skipped and counted on the card; one with 2 billion supply had no sell route
+- [x] The play's daily cap is spread over the day (at most 1/24th in any hour): signals come about 20 an hour, and a cap used up after midnight UTC left a record of one time of day
+- [x] Live entries wait for each strategy's own paper record: plays can't unlock the main strategy, nor the reverse; the go-live checklist is the main strategy's
 - [x] Fixed size as tested: a "caution" regime no longer halves plays
 - [x] Graduation from Jupiter or the PumpPortal migration feed, whichever comes first (Jupiter lags 2 to 14 seconds)
 - [x] Live entries capped at `LIVE_MAX_TRADE_SOL` before the buy; a bigger buy used to be refused by the live executor on every loop
