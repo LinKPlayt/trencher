@@ -57,3 +57,54 @@ either way, with A + B + C + D + E pooled.
 The backtest's `vol5` sums six 1-minute candles of Jupiter's chart volume. The app reads Jupiter's rolling 5-minute
 buy plus sell volume for the token at the scan that sees the crossing. They measure the same thing over slightly
 different windows; the paper record will show whether the band behaves the same way live.
+
+## Amendment (written before cohort E was opened)
+
+Added while the cohort E download was still running, before any of it was looked at. The rules and bars above
+stay, are run as written (`realcross.py`, `robust.py`) and are reported. This amendment adds a stricter test that
+decides what the app does.
+
+**Why.** S3 sells a stopped trade at exactly the stop price whenever a 1-minute low touches it. Curves can fall
+through a stop inside one minute (a dev dump is one transaction). In S3, no losing trade loses more than 40%. The
+app's paper plays lose 37% on average when they lose, and some sold at −90%. With fills that match the app, S3's
+edge goes away:
+
+| Cohorts A to D, real by both | stop fill (S3) | mid fill | close fill |
+| --- | --- | --- | --- |
+| R1 (S3), n = 773, app cost (3.3% a side) | +5.0% (p = 0.002) | −0.6% | −6.2% |
+| R1 on D alone, n = 228, app cost | +3.5% | −1.3% | −6.1% |
+
+Fill models, coded in `fills.py` (committed with this amendment):
+- **stop:** S3 as before.
+- **close:** the stop minute's close if it ended below the stop.
+- **mid:** halfway between those two, which puts losers near the app's paper losers.
+
+**A new candidate, R3.** It was found by searching cohorts A to D (about 200 variants of entry level, stop, exit
+delay, time limit and the volume band), so it is in-sample there and only E can test it:
+- buy at the open of the minute after the first 1-minute close at or above **95%**, on real-by-both tokens, when
+  `vol5` at that crossing is $4k to $8k;
+- stop **15%** below entry;
+- sell at the open of the first minute starting at or after graduation;
+- 60-minute limit.
+
+On A to D it made:
+- mid fill, app cost: +8.9% a trade (n = 210);
+- close fill, app cost: +3.5%.
+
+It weakens cohort by cohort: A +14.1%, B +21.4%, C +6.4%, D +1.7% (mid fill, app cost). With about 50 trades
+expected on E, it needs a mean near +8% to pass. A fail is the likely outcome and will be reported as one.
+
+**The bar** (applied to E alone by `fills.py`): a rule passes if, at app cost:
+- with the mid fill, its mean trade is above zero with bootstrap p < 0.05;
+- with the close fill, its mean trade is above zero.
+
+**What the app does,** in this order:
+1. R3 passes: the graduation play switches to R3's settings and stays on by default in paper mode.
+2. Otherwise, R2 (the band at 90%) passes: the play adopts the band and stays on by default in paper mode.
+3. Otherwise, R1 passes: the play stays as it is.
+4. Otherwise: the play goes **off by default**. It stays available as a setting, and the docs say why.
+
+This replaces the "Rule 1 on its own" consequence above, which judged S3 with the optimistic fill. It can only make
+keeping the play on harder, never easier. A rule that fails is not re-tuned on E.
+
+Run: `python3 fills.py E=<cohort E folder>`.
