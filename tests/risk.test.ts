@@ -227,4 +227,44 @@ describe('live entries wait for paper proof', () => {
     // Paper results never count as live ones, and the live gate never touches exits.
     expect(live.closedTrades().length).toBe(0);
   });
+
+  it('judges each strategy on its own paper record: plays never unlock the main strategy, nor the reverse', async () => {
+    const { openDb } = await import('../src/store/db.js');
+    const { Portfolio } = await import('../src/portfolio/portfolio.js');
+    const { RiskManager } = await import('../src/risk/riskManager.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { paperProof, buildReport } = await import('../src/journal/report.js');
+    const { GRADUATION_STRATEGY } = await import('../src/strategy/graduation.js');
+    const db = openDb(':memory:');
+    const cfg = loadConfig({});
+    const live = new Portfolio(db, 'live', 1);
+    const gate = (strategy?: string) => {
+      const p = strategy === GRADUATION_STRATEGY ? paperProof(db, Date.now(), { only: GRADUATION_STRATEGY }, 'the graduation play') : paperProof(db);
+      return { ok: p.ok, reason: p.summary };
+    };
+    const risk = new RiskManager(cfg.risk, undefined, gate);
+    const lim = { strategy: GRADUATION_STRATEGY, maxOpen: 2, maxEntriesPerDay: 40, sizeSol: 0.1 };
+    // A winning paper record from the graduation play alone.
+    const paper = new Portfolio(db, 'paper', 10);
+    const t0 = Date.now() - 9 * 86_400_000;
+    for (let i = 0; i < 45; i++) {
+      const at = t0 + i * 4 * 3_600_000;
+      paper.open({ mint: `G${i}`, symbol: `G${i}`, tokensRaw: 1000n, costSol: 0.1, openedAt: at, strategy: GRADUATION_STRATEGY });
+      paper.close(`G${i}`, i % 3 === 0 ? 0.08 : 0.13, 'test', { at: at + 3_600_000 });
+    }
+    expect(risk.canOpenSide(live, lim).ok).toBe(true);
+    expect(risk.canOpen(live).reason).toMatch(/paper trading has not proven the strategy yet \(0\/6/);
+    // The go-live checklist is the main strategy's too.
+    expect(buildReport(db, 'paper').readiness.checks.find((c) => c.id === 'sample_size')!.detail).toMatch(/^0\//);
+    // And a main-strategy record doesn't unlock plays.
+    const db2 = openDb(':memory:');
+    const paper2 = new Portfolio(db2, 'paper', 10);
+    for (let i = 0; i < 45; i++) {
+      const at = t0 + i * 4 * 3_600_000;
+      paper2.open({ mint: `M${i}`, symbol: `M${i}`, tokensRaw: 1000n, costSol: 0.1, openedAt: at, strategy: 'momentum-v2' });
+      paper2.close(`M${i}`, i % 3 === 0 ? 0.08 : 0.13, 'test', { at: at + 3_600_000 });
+    }
+    expect(paperProof(db2).ok).toBe(true);
+    expect(paperProof(db2, Date.now(), { only: GRADUATION_STRATEGY }, 'the graduation play').summary).toMatch(/not proven the graduation play yet \(0\/6/);
+  });
 });

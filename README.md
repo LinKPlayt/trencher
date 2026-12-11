@@ -68,7 +68,7 @@ What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live posi
 1. **Discovery** happens in real time: pump.fun launches and graduations (PumpPortal, and on-chain log decoding on Node), DexScreener listings, and RugCheck's live rug feed. See [docs/DISCOVERY.md](docs/DISCOVERY.md).
 2. **Screening:** cheapest checks first. It covers market, launch context, RugCheck plus an independent GoPlus security check, bundle/sniper/funding-cluster analysis, and a Jupiter buy+sell round trip. The filters fail closed. See [docs/SAFETY_FILTERS.md](docs/SAFETY_FILTERS.md) and [docs/BUNDLES.md](docs/BUNDLES.md).
 3. **Strategy:** `momentum-v2` (rules) or `adaptive-v1` (a small model trained on what screened tokens did afterwards, with a written reason per decision) chooses among filter survivors only. Neither can override a failed filter.
-4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch. In live mode it also holds back new entries until the paper record passes the go-live checklist's trading checks.
+4. **Risk manager:** decides position size and enforces exposure and position caps, a daily loss limit, entries per day, a losing-streak cooldown and the kill switch. In live mode it also holds back new entries until the paper record passes the go-live checklist's trading checks, judging each strategy on its own record.
 5. **On-chain pre-buy check:** reads the mint account directly from the chain right before the swap.
 6. **Executor:**
    - `paper` simulates fills from live Jupiter quotes, minus an extra slippage haircut.

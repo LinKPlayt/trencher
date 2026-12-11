@@ -275,14 +275,15 @@ export class Engine {
         : regime?.state === 'risk-off' ? `market risk-off (${regime.reasons.join('; ')})`
         : !this.budgetOk(ENTRY_RESERVE) ? 'request budget for this run used up'
         : undefined;
-      const data = { curvePct: +t.progressPct.toFixed(2), launchedAt: t.createdAt, mcapUsd: t.mcapUsd, holders: t.holders, ...(blocked ? { entriesClosed: blocked } : {}) };
+      const data = { curvePct: +t.progressPct.toFixed(2), launchedAt: t.createdAt, mcapUsd: t.mcapUsd, holders: t.holders,
+        volume5mUsd: t.volume5mUsd !== undefined ? Math.round(t.volume5mUsd) : undefined, ...(blocked ? { entriesClosed: blocked } : {}) };
       this.d.journal?.recordDecision({ mint: t.mint, symbol: t.symbol, strategy: GRADUATION_STRATEGY, action: blocked ? 'skip' : 'buy',
         conviction: 0.5, sizeSol: blocked ? undefined : g.cfg.positionSol, rationale, data });
       if (blocked) { log.info(`graduation signal ${t.symbol} not bought: ${blocked}`, { mint: t.mint, curvePct: data.curvePct }); continue; }
       // Fixed size, as tested: the regime's "caution" halving reads the main strategy's screened tokens, not curves.
       const size = this.capSize(g.cfg.positionSol);
       await this.enter({ mint: t.mint, symbol: t.symbol, action: 'buy', conviction: 0.5, rationale }, size, undefined, {
-        strategy: GRADUATION_STRATEGY, state: { entryCurvePct: t.progressPct, imageUrl: t.imageUrl },
+        strategy: GRADUATION_STRATEGY, state: { entryCurvePct: t.progressPct, entryVolume5mUsd: data.volume5mUsd, imageUrl: t.imageUrl },
       });
     }
   }

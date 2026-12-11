@@ -24,6 +24,8 @@ export interface CurveToken {
   /** Whole tokens. A standard pump.fun curve mints 1 billion; other curve designs (e.g. 2 billion) price differently. */
   totalSupply?: number;
   circSupply?: number;
+  /** USD traded (buys + sells) in Jupiter's rolling last 5 minutes. */
+  volume5mUsd?: number;
 }
 
 export interface CurveStatus {
@@ -40,8 +42,14 @@ const time = (v: unknown) => {
 
 interface RawPool {
   id?: string; dex?: string; quoteAsset?: string; createdAt?: string; bondingCurve?: number;
-  baseAsset?: { id?: string; symbol?: string; name?: string; icon?: string; mcap?: number; holderCount?: number; graduatedAt?: string; createdAt?: string; totalSupply?: number; circSupply?: number };
+  baseAsset?: { id?: string; symbol?: string; name?: string; icon?: string; mcap?: number; holderCount?: number; graduatedAt?: string; createdAt?: string; totalSupply?: number; circSupply?: number;
+    stats5m?: { buyVolume?: number; sellVolume?: number } };
 }
+
+const volume5m = (s?: { buyVolume?: number; sellVolume?: number }) => {
+  const buy = num(s?.buyVolume), sell = num(s?.sellVolume);
+  return buy === undefined && sell === undefined ? undefined : (buy ?? 0) + (sell ?? 0);
+};
 
 export function parsePools(pools: unknown): CurveToken[] {
   if (!Array.isArray(pools)) return [];
@@ -58,6 +66,7 @@ export function parsePools(pools: unknown): CurveToken[] {
       // Only Jupiter's own icon host: the dashboard's content security policy blocks any other.
       imageUrl: typeof b.icon === 'string' && b.icon.startsWith(ICON_HOST) ? b.icon : undefined,
       totalSupply: num(b.totalSupply), circSupply: num(b.circSupply),
+      volume5mUsd: volume5m(b.stats5m),
     });
   }
   return out;

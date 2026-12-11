@@ -688,7 +688,7 @@
     const next = rd.checks.find((x) => !x.ok);
     $('readyText').textContent = rd.ready ? 'All checks pass. Live trading is justified at the smallest size.' : 'Next: ' + next.id.replace(/_/g, ' ') + ' (' + next.detail + ')';
     const pp = d.paperProof;
-    if (d.mode === 'live' && pp && pp.required && !pp.ok) $('readyText').textContent = 'Live buying is on hold until the paper record passes ' + pp.total + ' trading checks (' + pp.passed + ' so far). Sells still run.';
+    if (d.mode === 'live' && pp && pp.required && !pp.ok) $('readyText').textContent = 'Live buying is on hold until the main strategy\'s paper record passes ' + pp.total + ' trading checks (' + pp.passed + ' so far). Sells still run.';
 
     // Stats
     $('stats').replaceChildren(
@@ -1359,6 +1359,8 @@
     const notes = [];
     if (g.nonStandard) notes.push(g.nonStandard + ' skipped: not on the standard pump.fun curve');
     if (g.saturated) notes.push('Jupiter\'s list was full on the last scan, so a crossing may be seen late');
+    const gp = g.paperProof;
+    if (data.mode === 'live' && gp && gp.required && !gp.ok) notes.push('Live plays wait for the play\'s own paper record: ' + gp.passed + ' of ' + gp.total + ' trading checks pass');
     if (notes.length) kids.push(el('div', { class: 'sub', style: 'margin-top: 8px' }, notes.join(' · ')));
     if (g.lastError) kids.push(el('div', { class: 'sub', style: 'margin-top: 8px' }, 'Last scan failed: ' + g.lastError));
     $('gradFacts').replaceChildren(...kids);

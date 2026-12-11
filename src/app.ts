@@ -68,6 +68,8 @@ export interface App {
 
 export type GraduationInfo = ReturnType<GraduationPlay['info']> & {
   trades: TradeStats;
+  /** The play's own paper record against the trading checks; in live mode, plays wait for it. */
+  paperProof: PaperProof & { required: boolean };
   /** Signals in the last 24 hours: bought, and seen but not bought (entries closed, slots full). */
   signals24h: { bought: number; skipped: number };
 };
@@ -157,16 +159,21 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const regime = new MarketRegime(sql, solPrice, config.regime);
   const recap = new DailyRecap(sql, { portfolio, history, regime, solPrice, lab: () => app.lab() }, (title, body) => alerter.send('info', body, title));
   if (alerter.enabled) log.info('alerts enabled', { level: config.alerts.level });
-  // Real money only once paper trading has proven the strategy (re-checked every 10 minutes; a cheap query).
-  let proof: { at: number; p: PaperProof } | undefined;
-  const proofNow = () => {
-    if (!proof || Date.now() - proof.at > 10 * 60_000) proof = { at: Date.now(), p: paperProof(sql) };
-    return proof.p;
+  // Real money only once paper trading has proven the strategy asking: the main strategy and the graduation play are
+  // each judged on their own paper record (re-checked every 10 minutes; a cheap query).
+  const proofs = new Map<string, { at: number; p: PaperProof }>();
+  const proofNow = (strategy?: string) => {
+    const play = strategy === GRADUATION_STRATEGY, key = play ? GRADUATION_STRATEGY : 'main';
+    const hit = proofs.get(key);
+    if (hit && Date.now() - hit.at <= 10 * 60_000) return hit.p;
+    const p = play ? paperProof(sql, Date.now(), { only: GRADUATION_STRATEGY }, 'the graduation play') : paperProof(sql);
+    proofs.set(key, { at: Date.now(), p });
+    return p;
   };
   const gated = config.mode === 'live' && config.live.requirePaperProof;
-  if (gated) log.info(`live entries require paper proof: ${proofNow().summary}`);
-  const risk = new RiskManager(config.risk, controls, gated ? () => {
-    const p = proofNow();
+  if (gated) log.info(`live entries require paper proof: ${proofNow().summary}; graduation play: ${proofNow(GRADUATION_STRATEGY).summary}`);
+  const risk = new RiskManager(config.risk, controls, gated ? (strategy) => {
+    const p = proofNow(strategy);
     return { ok: p.ok, reason: p.ok ? 'ok' : `${p.summary}. Keep paper trading, or set LIVE_REQUIRE_PAPER_PROOF=false at your own risk` };
   } : undefined);
   // A saved on/off choice from the app wins over GRADUATION_PLAY. The config object is shared, so settings apply at once.
@@ -238,6 +245,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       return {
         ...graduation.info(now),
         trades: strategyStats(sql, config.mode, GRADUATION_STRATEGY, now - 30 * 86_400_000),
+        paperProof: { ...proofNow(GRADUATION_STRATEGY), required: gated },
         signals24h: { bought: sig.find((x) => x.action === 'buy')?.n ?? 0, skipped: sig.find((x) => x.action === 'skip')?.n ?? 0 },
       };
     },

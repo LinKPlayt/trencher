@@ -32,19 +32,22 @@ const MIN_SIZE_FRACTION = 0.5;
  * The strategy proposes; only the risk manager approves entries, sizes them, and decides exits.
  */
 export class RiskManager {
-  /** @param entryGate extra condition for new entries (live mode: paper trading must have proven the strategy). */
-  constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: () => Gate) {}
+  /**
+   * @param entryGate extra condition for new entries, given the strategy asking (undefined = the main strategy).
+   * Live mode: paper trading must have proven that strategy.
+   */
+  constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: (strategy?: string) => Gate) {}
 
   killSwitchEngaged(): boolean {
     return this.controls?.state().killed ?? false;
   }
 
   /** Kill switch, pause, the live paper-proof gate and the daily loss limit: shared by every strategy. */
-  private shared(pf: Portfolio, now: number): Gate | undefined {
+  private shared(pf: Portfolio, now: number, strategy?: string): Gate | undefined {
     const c = this.controls?.state();
     if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
     if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
-    const extra = this.entryGate?.();
+    const extra = this.entryGate?.(strategy);
     if (extra && !extra.ok) return extra;
     // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
     // deep under water, and only notices once those positions are finally sold.
@@ -77,7 +80,7 @@ export class RiskManager {
    * or loss-streak pause: a statistical edge needs every signal, and its losses must not pause the other strategy.
    */
   canOpenSide(pf: Portfolio, lim: SideLimits, now = Date.now()): Gate {
-    const blocked = this.shared(pf, now);
+    const blocked = this.shared(pf, now, lim.strategy);
     if (blocked) return blocked;
     const only = { only: lim.strategy };
     const open = pf.openOf(only).length;

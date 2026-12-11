@@ -1,4 +1,9 @@
+import { strategyWhere, type StrategyFilter } from '../portfolio/portfolio.js';
+import { GRADUATION_STRATEGY } from '../strategy/graduation.js';
 import type { Sql } from '../store/sql.js';
+
+/** The main strategy's trades: every strategy but the graduation play, which is judged on its own record. */
+export const MAIN_STRATEGY: StrategyFilter = { except: GRADUATION_STRATEGY };
 
 export interface TradeStats {
   closed: number;
@@ -99,18 +104,20 @@ function readiness(t: TradeStats, shadow: Report['shadow']): Report['readiness']
 export interface PaperProof { ok: boolean; passed: number; total: number; checks: ReadinessCheck[]; summary: string }
 
 /**
- * Has paper trading proven the strategy? The trading checks of the go-live checklist, on the most recent 30 days of
- * paper trading. Live mode opens nothing until this passes (LIVE_REQUIRE_PAPER_PROOF). The window ends at the last
+ * Has paper trading proven a strategy? The trading checks of the go-live checklist, on its most recent 30 days of
+ * paper trading. Each strategy is judged on its own trades (the main strategy by default, or the graduation play):
+ * live mode opens nothing for a strategy until its own record passes (LIVE_REQUIRE_PAPER_PROOF). The window ends at the last
  * paper trade, not now: paper stops when live starts, and a proof must not quietly expire a month into live trading.
  */
-export function paperProof(sql: Sql, now = Date.now()): PaperProof {
-  const last = sql.get<{ at: number | null }>("SELECT MAX(closed_at) AS at FROM positions WHERE mode = 'paper' AND status = 'closed'")?.at ?? now;
-  const checks = tradeChecks(tradeStats(sql, 'paper', Math.min(now, last) - 30 * 86_400_000).trades);
+export function paperProof(sql: Sql, now = Date.now(), f: StrategyFilter = MAIN_STRATEGY, what = 'the strategy'): PaperProof {
+  const [cond, args] = strategyWhere(f);
+  const last = sql.get<{ at: number | null }>(`SELECT MAX(closed_at) AS at FROM positions WHERE mode = 'paper' AND status = 'closed'${cond}`, ...args)?.at ?? now;
+  const checks = tradeChecks(tradeStats(sql, 'paper', Math.min(now, last) - 30 * 86_400_000, f).trades);
   const failing = checks.filter((c) => !c.ok);
   return {
     ok: failing.length === 0, passed: checks.length - failing.length, total: checks.length, checks,
-    summary: failing.length === 0 ? 'paper trading proved the strategy'
-      : `paper trading has not proven the strategy yet (${checks.length - failing.length}/${checks.length} checks; next: ${failing[0]!.id.replace(/_/g, ' ')}, ${failing[0]!.detail})`,
+    summary: failing.length === 0 ? `paper trading proved ${what}`
+      : `paper trading has not proven ${what} yet (${checks.length - failing.length}/${checks.length} checks; next: ${failing[0]!.id.replace(/_/g, ' ')}, ${failing[0]!.detail})`,
   };
 }
 
@@ -140,10 +147,11 @@ function shadowGroup(rows: OutRow[]): ShadowGroup {
 
 /** Performance + filter-quality report from the journal. Pure SQL reads, cheap enough for every dashboard load. */
 /** Closed-trade statistics for one mode since a time. */
-function tradeStats(sql: Sql, mode: string, since: number, strategy?: string): { trades: TradeStats } {
+function tradeStats(sql: Sql, mode: string, since: number, f?: StrategyFilter): { trades: TradeStats } {
+  const [cond, args] = strategyWhere(f);
   const closed = sql.all<{ cost_sol: number; pnl_sol: number; opened_at: number; closed_at: number; exit_reason: string }>(
-    `SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?${strategy === undefined ? '' : ' AND strategy = ?'}`,
-    mode, since, ...(strategy === undefined ? [] : [strategy]));
+    `SELECT cost_sol, pnl_sol, opened_at, closed_at, exit_reason FROM positions WHERE mode = ? AND status = 'closed' AND closed_at >= ?${cond}`,
+    mode, since, ...args);
   closed.sort((a, b) => a.closed_at - b.closed_at);
   let cum = 0, peak = 0, maxDd = 0;
   for (const t of closed) { cum += t.pnl_sol; peak = Math.max(peak, cum); maxDd = Math.max(maxDd, peak - cum); }
@@ -194,12 +202,14 @@ function byStrategy(sql: Sql, mode: string, since: number): Report['byStrategy']
 
 /** One strategy's closed trades (e.g. the graduation play, which runs next to the main strategy). */
 export function strategyStats(sql: Sql, mode: string, strategy: string, since: number): TradeStats {
-  return tradeStats(sql, mode, since, strategy).trades;
+  return tradeStats(sql, mode, since, { only: strategy }).trades;
 }
 
 export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 30 * 24 * 3_600_000): Report {
   const since = now - sinceMs;
   const { trades } = tradeStats(sql, mode, since);
+  // The go-live checklist judges the main strategy: the graduation play has its own record and its own paper proof.
+  const main = tradeStats(sql, mode, since, MAIN_STRATEGY).trades;
   const open = sql.all<{ cost_sol: number; tokens_bought: string; tokens_held: string; last_value_sol: number }>(
     "SELECT cost_sol, tokens_bought, tokens_held, last_value_sol FROM positions WHERE mode = ? AND status = 'open'", mode);
 
@@ -242,7 +252,7 @@ export function buildReport(sql: Sql, mode: string, now = Date.now(), sinceMs = 
       'SELECT strategy, action, COUNT(*) AS n FROM decisions WHERE at >= ? GROUP BY strategy, action ORDER BY strategy, action', since),
     byStrategy: byStrategy(sql, mode, since),
     screenings24h: { total: s24?.total ?? 0, passed: s24?.passed ?? 0 },
-    readiness: readiness(trades, shadow),
+    readiness: readiness(main, shadow),
   };
 }
 

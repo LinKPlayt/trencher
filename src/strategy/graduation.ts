@@ -4,7 +4,7 @@ import type { CurveStatus, CurveToken } from '../data/jupGems.js';
  * The graduation play: buy a pump.fun token near the end of its bonding curve, sell soon after it graduates.
  *
  * Why it can work (docs/RESEARCH.md, round 2): the curve's price rises steeply at the end - a token bought at 90%
- * is worth about 1.65x when the curve completes - and about two thirds of tokens that close a minute at 90% go on to
+ * is worth about 1.65x when the curve completes - and about half of the tokens that really close a minute at 90% go on to
  * graduate. Tokens that stall fall back fast, so a stop and a time limit cap the losses. Its edge is thin and leans on
  * a minority of big winners: paper-trade it first (live mode waits for paper proof anyway).
  *

@@ -105,8 +105,9 @@ fixed in advance (+6.2% a play at 2% costs a side, +2.0% at 4%), but the edge is
 - **Its own limits:** `GRADUATION_POSITION_SOL` (0.1) per play, `GRADUATION_MAX_OPEN` (2) at once,
   `GRADUATION_MAX_ENTRIES_PER_DAY` (40). Plays don't use the main strategy's slots, exposure, daily entry cap or
   losing-streak pause, and the main strategy's trades don't block plays. Shared with the main strategy: the kill
-  switch, pause, `MAX_DAILY_LOSS_SOL` (counting both), market risk-off (a SOL crash), and in live mode the paper-proof
-  gate and `LIVE_MAX_TRADE_SOL`. A "caution" regime doesn't halve plays: it reads the main strategy's screened tokens,
+  switch, pause, `MAX_DAILY_LOSS_SOL` (counting both), market risk-off (a SOL crash), and in live mode
+  `LIVE_MAX_TRADE_SOL`. The live paper-proof gate applies to plays too, but judges the play's own paper record, not
+  the main strategy's (the card shows how many checks pass). A "caution" regime doesn't halve plays: it reads the main strategy's screened tokens,
   and the play was tested at a fixed size. Tokens on other curve designs (more than 1 billion supply, or a market cap
   that doesn't fit the reported progress) are skipped and counted on the card.
 - **Journal:** every signal is recorded as a decision (`graduation-play`), bought or not, with the reason when it
@@ -145,7 +146,7 @@ Read it with `npm run report` (`--days=7`, `--json`), or on the dashboard.
 
 ## Go-live checklist
 
-The report ends with a checklist. Don't fund a live wallet until every row passes. In live mode the first six rows are enforced on the most recent 30 days of **paper** trading (the window ends at the last paper trade, so the proof does not expire once live) (`LIVE_REQUIRE_PAPER_PROOF`, on by default): the bot opens no new live positions until they pass, and the app says how many pass so far. Sells, stops and emergency exits always run. Set it to `false` only if you accept trading a strategy that has not shown it works.
+The report ends with a checklist for the main strategy (graduation plays are left out: the play has its own record). Don't fund a live wallet until every row passes. In live mode the first six rows are enforced on each strategy's most recent 30 days of **paper** trading, separately: the main strategy waits for its own record and the graduation play for its own, so one can't unlock the other (the window ends at the last paper trade, so the proof does not expire once live) (`LIVE_REQUIRE_PAPER_PROOF`, on by default): the bot opens no new live positions until they pass, and the app says how many pass so far. Sells, stops and emergency exits always run. Set it to `false` only if you accept trading a strategy that has not shown it works.
 
 | Check | Requirement |
 |-------|-------------|

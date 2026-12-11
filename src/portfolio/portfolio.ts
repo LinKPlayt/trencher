@@ -21,8 +21,9 @@ export interface PositionState {
   valuationFailures?: number;
   /** Token logo for the app. */
   imageUrl?: string;
-  /** Graduation play: curve progress (%) at entry, and when the token graduated (ms). */
+  /** Graduation play: curve progress (%) and Jupiter's 5-minute USD volume at entry, and when the token graduated (ms). */
   entryCurvePct?: number;
+  entryVolume5mUsd?: number;
   graduatedAt?: number;
 }
 
@@ -103,7 +104,7 @@ export function remainingCost(p: Pick<Position, 'costSol' | 'tokensBought' | 'to
 export interface StrategyFilter { only?: string; except?: string }
 const matches = (strategy: string | undefined, f: StrategyFilter) =>
   f.only !== undefined ? strategy === f.only : f.except !== undefined ? strategy !== f.except : true;
-function strategyWhere(f?: StrategyFilter): [string, string[]] {
+export function strategyWhere(f?: StrategyFilter): [string, string[]] {
   if (f?.only !== undefined) return [' AND strategy = ?', [f.only]];
   if (f?.except !== undefined) return [' AND strategy IS NOT ?', [f.except]];
   return ['', []];
