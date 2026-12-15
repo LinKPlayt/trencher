@@ -6,10 +6,11 @@ import type { SolanaRpc } from '../data/rpc.js';
  * Where the wallet shown in the app comes from:
  *   live - the wallet live mode trades from (its key is loaded);
  *   key  - a wallet key is configured (WALLET_SECRET_KEY / WALLET_KEYPAIR_PATH) but the bot is in paper mode;
+ *   vault - a wallet made or imported in the app, sealed in the database (paper mode: nothing is traded with it);
  *   env  - WALLET_PUBLIC_KEY, an address to watch;
  *   app  - an address pasted in the app, to watch. Read-only: nothing can be signed or sent with it.
  */
-export type WalletSource = 'live' | 'key' | 'env' | 'app';
+export type WalletSource = 'live' | 'key' | 'vault' | 'env' | 'app';
 
 export interface WalletToken {
   mint: string;

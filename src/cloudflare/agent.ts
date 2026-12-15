@@ -10,8 +10,14 @@ import { FREE_LIMITS, installCountingFetch, UsageMeter, type UsageDay } from '..
 import { DoSql } from './doSql.js';
 import type { DurableObjectState, Env } from './types.js';
 import { cfWebSocketFactory } from './websocket.js';
+import { WalletVault } from '../wallet/vault.js';
+import { saveAck, saveModeChoice, withAppSettings } from '../wallet/appSettings.js';
 
 const LOG_BUFFER = 400;
+/** The secret that seals keys saved in the app: a dedicated one if set, else the dashboard token. */
+const vaultSecret = (env: Env) => (typeof env.WALLET_VAULT_KEY === 'string' && env.WALLET_VAULT_KEY ? env.WALLET_VAULT_KEY : env.DASHBOARD_TOKEN);
+/** Typed in the app to switch real-money trading on. */
+const GO_LIVE_WORDS = 'REAL MONEY';
 const rangeMs = (r: string) => ({ '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, all: 3650 * 86_400_000 })[r] ?? 86_400_000;
 const csvCell = (v: unknown) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 /** Closed trades as CSV (for records and taxes). Times are UTC ISO-8601; amounts in SOL. */
@@ -43,6 +49,11 @@ export class TraderAgent {
   private stallAlerted = false;
   private usage: UsageMeter;
   private usageSavedAt = 0;
+  /** The engine tick in progress (a rebuild waits for it). */
+  private ticking?: Promise<void>;
+  private rebuilding?: Promise<void>;
+  /** Why live mode chosen in the app last failed to start (it fell back to paper). */
+  private liveError?: string;
 
   constructor(private ctx: DurableObjectState, private env: Env) {
     setWebSocketFactory(cfWebSocketFactory);
@@ -60,7 +71,7 @@ export class TraderAgent {
         const restored = new UsageMeter(config.engine.subrequestBudget, Date.now, saved);
         restored.rows(this.usage.snapshot().today.rowsRead, this.usage.snapshot().today.rowsWritten);
         this.usage = restored;
-        this.app = await createApp(config, this.sql, { usage: this.usage, leanStorage: config.engine.cloudflarePlan === 'free', runtime: 'cloudflare' });
+        await this.build();
       } catch (err) {
         // Keep the object up so the dashboard can show what is wrong (e.g. missing live-mode secrets).
         this.startError = String(err);
@@ -72,6 +83,52 @@ export class TraderAgent {
         } catch { /* config itself is invalid - nothing to alert with */ }
       }
     });
+  }
+
+  /**
+   * Builds the app from the deployed config plus what was saved in the app (mode, acknowledgement, private RPC).
+   * If live mode chosen in the app can't start (a locked wallet, the Free plan), it falls back to paper and says why:
+   * a bot that doesn't start manages no positions at all.
+   */
+  private async build() {
+    const env = this.env as Record<string, unknown>;
+    const vault = new WalletVault(this.sql, vaultSecret(this.env));
+    const make = async () => {
+      const { env: merged, state } = await withAppSettings(env, this.sql, vault);
+      const config = loadConfig(merged);
+      return createApp(config, this.sql, { usage: this.usage, leanStorage: config.engine.cloudflarePlan === 'free', runtime: 'cloudflare', vault, appSettings: state });
+    };
+    this.startError = undefined;
+    this.liveError = undefined;
+    try {
+      this.app = await make();
+    } catch (err) {
+      const { state } = await withAppSettings(env, this.sql, vault);
+      if (state.modeChoice !== 'live') throw err;
+      saveModeChoice(this.sql, env, 'paper');
+      this.app = await make();
+      const why = String(err instanceof Error ? err.message : err);
+      this.liveError = why;
+      log.error('live mode chosen in the app could not start; back in paper mode', { err: why });
+      this.app.alerter.send('critical', `Live trading could not start, so the bot is back in paper mode: ${why}`);
+    }
+  }
+
+  /** Rebuilds the app after a mode or RPC change, once the tick in progress has finished. */
+  private async rebuild(reason: string) {
+    if (this.rebuilding) return this.rebuilding;
+    this.rebuilding = (async () => {
+      await this.ticking?.catch(() => undefined);
+      const old = this.app;
+      this.app = undefined;
+      this.started = false;
+      old?.engine.stop();
+      await old?.alerter.flush().catch(() => undefined);
+      log.warn(`restarting the trader: ${reason}`);
+      try { await this.build(); } catch (err) { this.startError = String(err); log.error('trader failed to restart', { err: this.startError }); }
+      this.start();
+    })().finally(() => { this.rebuilding = undefined; });
+    return this.rebuilding;
   }
 
   private get intervalMs() { return (this.app?.config.engine.loopIntervalSeconds ?? 15) * 1000; }
@@ -143,16 +200,19 @@ export class TraderAgent {
     // Schedule the next run first, so a failing tick can never stop the loop.
     await this.ctx.storage.setAlarm(Date.now() + (this.app?.engine.nextDelayMs() ?? this.intervalMs));
     this.usage.beginRun();
-    if (!this.app) return;
+    if (!this.app || this.rebuilding) return;
     this.start();
+    const app = this.app;
     try {
-      await this.app.engine.tick();
-      if (this.stallAlerted) { this.stallAlerted = false; this.app.alerter.send('warn', 'Engine running again'); }
+      this.ticking = app.engine.tick();
+      await this.ticking;
+      if (this.stallAlerted) { this.stallAlerted = false; app.alerter.send('warn', 'Engine running again'); }
     } catch (err) {
       log.error('tick failed', { err: String(err) });
     } finally {
-      this.app.discovery.hub.flush();
-      await this.app.alerter.flush();
+      this.ticking = undefined;
+      app.discovery.hub.flush();
+      await app.alerter.flush();
       this.saveUsage();
     }
   }
@@ -308,10 +368,56 @@ export class TraderAgent {
     }
 
     if (req.method === 'POST' && path === '/wallet') {
-      const body = (await req.json().catch(() => ({}))) as { address?: unknown };
-      if (body.address !== null && typeof body.address !== 'string') return json({ error: 'address must be a string, or null to stop watching' }, 400);
-      try { return json(await app.watchWallet(body.address)); }
-      catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+      // Bodies here can hold a recovery phrase or private key: never log them or echo them back.
+      const body = (await req.json().catch(() => ({}))) as {
+        action?: string; address?: unknown; secret?: unknown; passphrase?: unknown; account?: unknown; to?: unknown; sol?: unknown; url?: unknown; confirm?: unknown;
+      };
+      const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+      try {
+        switch (body.action ?? 'watch') {
+          case 'watch':
+            if (body.address !== null && typeof body.address !== 'string') return json({ error: 'address must be a string, or null to stop watching' }, 400);
+            return json(await app.watchWallet(body.address));
+          case 'create': return json(await app.createWallet());
+          case 'preview': return json(await app.previewImport(str(body.secret) ?? '', str(body.passphrase)));
+          case 'import': return json(await app.importWallet(str(body.secret) ?? '', str(body.account), str(body.passphrase)));
+          case 'reveal': return json(await app.revealWallet());
+          case 'backed-up': return json(await app.confirmBackup());
+          case 'remove': return json(await app.removeWallet(str(body.address) ?? ''));
+          case 'withdraw': {
+            const sol = body.sol === 'max' ? 'max' : Number(body.sol);
+            return json(await app.withdraw(str(body.to) ?? '', sol));
+          }
+          case 'rpc': {
+            const r = await app.saveRpc(body.url === null ? null : str(body.url) ?? '');
+            await this.rebuild(r.host ? `private RPC saved (${r.host})` : 'private RPC removed');
+            return json({ ...r, wallet: await this.app?.wallet(true) });
+          }
+          case 'go-live': {
+            if (app.config.mode === 'live') return json({ error: 'already trading live' }, 400);
+            if (String(body.confirm ?? '').trim().toUpperCase() !== GO_LIVE_WORDS) return json({ error: `type ${GO_LIVE_WORDS} to confirm` }, 400);
+            const blockers = await app.goLiveBlockers();
+            if (blockers.length) return json({ error: `not ready for live trading: ${blockers.join('; ')}`, blockers }, 400);
+            saveAck(this.sql, true);
+            saveModeChoice(this.sql, this.env as Record<string, unknown>, 'live');
+            await this.rebuild('live trading switched on in the app');
+            const now = this.app;
+            if (now?.config.mode !== 'live') return json({ error: `live trading could not start, so the bot stays in paper mode: ${this.liveError ?? this.startError ?? 'unknown error'}` }, 400);
+            now.alerter.send('critical', `LIVE TRADING ON (switched on in the app): wallet ${now.live?.address}, at most ${now.config.live.maxTradeSol} SOL a trade.`);
+            return json(await now.wallet(true));
+          }
+          case 'paper': {
+            if (app.config.mode !== 'live') return json({ error: 'already in paper mode' }, 400);
+            const n = app.portfolio.positions.length;
+            if (n) return json({ error: `${n} live position${n === 1 ? ' is' : 's are'} open: sell ${n === 1 ? 'it' : 'them'} first (Kill sells everything), so nothing real is left unmanaged` }, 400);
+            saveModeChoice(this.sql, this.env as Record<string, unknown>, 'paper');
+            await this.rebuild('back to paper trading (switched in the app)');
+            this.app?.alerter.send('warn', 'Live trading off: back to paper mode (switched in the app).');
+            return json(await this.app?.wallet(true));
+          }
+          default: return json({ error: 'unknown wallet action' }, 400);
+        }
+      } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
     if (req.method === 'POST' && path === '/settings') {
