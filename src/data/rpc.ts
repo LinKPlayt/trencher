@@ -10,6 +10,21 @@ export class RpcError extends Error {
 /** The endpoint itself refuses us (blocked provider, bad key, rate limit that won't clear): try another endpoint. */
 class EndpointError extends Error {}
 
+/**
+ * The endpoint works but refuses this kind of request without an API key (PublicNode: "Indexed requests require a
+ * personal token" for getTokenAccountsByOwner). Only this call moves elsewhere: benching the endpoint would push
+ * every other request off a working endpoint for half an hour.
+ */
+class MethodRefused extends Error {}
+const METHOD_REFUSED = /indexed requests|personal token|method (is )?not (allowed|supported|available)/i;
+/** JSON-RPC "method not found" / "invalid params": about this request, not about us (PublicNode answers heavy
+ *  token-account queries with HTTP 403, code -32602, "Request blocked"). */
+const REQUEST_LEVEL_CODES = new Set([-32601, -32602]);
+const refusedRequest = (text: string) => {
+  if (METHOD_REFUSED.test(text)) return true;
+  try { return REQUEST_LEVEL_CODES.has((JSON.parse(text) as { error?: { code?: number } }).error?.code ?? 0); } catch { return false; }
+};
+
 /** Free, keyless endpoints tried after the configured RPC_URL. PublicNode accepts traffic from Cloudflare Workers;
  *  Solana's own public endpoint blocks Workers ("Your IP or provider is blocked") but works from most servers. */
 export const DEFAULT_RPC_FALLBACKS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com'];
@@ -35,7 +50,11 @@ export class SolanaRpc {
   /** Requests that failed at the endpoint level (blocked, unreachable, server errors). */
   errors = 0;
   failovers = 0;
+  /** Calls an endpoint refused by method (sent to another endpoint instead). */
+  refused = 0;
   lastError?: string;
+  /** Endpoint index -> methods it refuses without an API key (skipped straight to another endpoint). */
+  private refusesMethod = new Map<number, Set<string>>();
 
   constructor(urls: string | string[], private maxRps = 4, private timeoutMs = 15_000, private fetchFn: typeof fetch = (...a) => fetch(...a)) {
     this.urls = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean))];
@@ -72,11 +91,17 @@ export class SolanaRpc {
   }
 
   async call<T>(method: string, params: unknown[]): Promise<T> {
+    if (this.refusesMethod.get(this.active)?.has(method)) return this.callElsewhere<T>(method, params);
     let switches = 0;
     for (;;) {
       try {
         return await this.callOne<T>(method, params);
       } catch (err) {
+        if (err instanceof MethodRefused) {
+          (this.refusesMethod.get(this.active) ?? this.refusesMethod.set(this.active, new Set()).get(this.active)!).add(method);
+          this.lastError = `${this.host}: ${err.message}`;
+          return this.callElsewhere<T>(method, params, err);
+        }
         if (!(err instanceof EndpointError)) throw err;
         this.errors++;
         if (switches++ >= this.urls.length - 1 || !this.failover(err.message)) throw new Error(`RPC ${method}: ${err.message}`);
@@ -84,7 +109,24 @@ export class SolanaRpc {
     }
   }
 
-  private async callOne<T>(method: string, params: unknown[]): Promise<T> {
+  /** One call on the other endpoints, without changing the active one (it refuses only this method). */
+  private async callElsewhere<T>(method: string, params: unknown[], first?: Error): Promise<T> {
+    this.refused++;
+    let last: Error | undefined = first;
+    for (let i = 1; i < this.urls.length; i++) {
+      const idx = (this.active + i) % this.urls.length;
+      if ((this.benchedUntil.get(idx) ?? 0) > Date.now() || this.refusesMethod.get(idx)?.has(method)) continue;
+      try { return await this.callOne<T>(method, params, this.urls[idx]); }
+      catch (err) {
+        if (err instanceof MethodRefused) (this.refusesMethod.get(idx) ?? this.refusesMethod.set(idx, new Set()).get(idx)!).add(method);
+        else if (!(err instanceof EndpointError)) throw err;
+        last = err as Error;
+      }
+    }
+    throw new Error(`RPC ${method}: ${last?.message ?? 'refused'}${this.urls.length > 1 ? ' (every endpoint)' : ''}. A private RPC_URL with an API key allows it`);
+  }
+
+  private async callOne<T>(method: string, params: unknown[], url = this.url): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       // Reserve the next free slot in the rate-limit schedule.
       const now = Date.now();
@@ -95,7 +137,7 @@ export class SolanaRpc {
       this.calls++;
       let res: Response;
       try {
-        res = await this.fetchFn(this.url, {
+        res = await this.fetchFn(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params }),
@@ -112,6 +154,7 @@ export class SolanaRpc {
       }
       if (res.status === 401 || res.status === 403) {
         const text = await res.text().catch(() => '');
+        if (refusedRequest(text)) throw new MethodRefused(`refuses ${method} without an API key`);
         throw new EndpointError(`HTTP ${res.status}${/blocked/i.test(text) ? ' (provider blocked)' : ''}`);
       }
       if (res.status >= 500) {
@@ -125,6 +168,7 @@ export class SolanaRpc {
           if (attempt < maxRetries429) { this.cooldown(1000 * 2 ** attempt); continue; }
           throw new EndpointError('rate limited');
         }
+        if (METHOD_REFUSED.test(body.error.message)) throw new MethodRefused(`refuses ${method} without an API key`);
         if (body.error.code === 403 || body.error.code === 401) throw new EndpointError(`${body.error.code} ${body.error.message.slice(0, 80)}`);
         throw new RpcError(method, body.error.code, body.error.message);
       }
@@ -136,7 +180,7 @@ export class SolanaRpc {
   health() {
     return {
       host: this.host, endpoints: this.urls.length, calls: this.calls, rateLimited: this.rateLimited,
-      errors: this.errors, failovers: this.failovers, lastError: this.lastError,
+      errors: this.errors, failovers: this.failovers, refused: this.refused, lastError: this.lastError,
     };
   }
 }

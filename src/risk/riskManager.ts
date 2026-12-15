@@ -38,6 +38,10 @@ export class RiskManager {
    */
   constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: (strategy?: string) => Gate) {}
 
+  /** Set while something must not race new entries (an account reset selling everything). Not persisted. */
+  private holdReason?: string;
+  hold(reason: string | undefined) { this.holdReason = reason; }
+
   killSwitchEngaged(): boolean {
     return this.controls?.state().killed ?? false;
   }
@@ -47,6 +51,7 @@ export class RiskManager {
     const c = this.controls?.state();
     if (c?.killed) return { ok: false, reason: `kill switch engaged (${c.reason ?? 'operator'})` };
     if (c?.paused) return { ok: false, reason: `paused (${c.reason ?? 'operator'})` };
+    if (this.holdReason) return { ok: false, reason: this.holdReason };
     const extra = this.entryGate?.(strategy);
     if (extra && !extra.ok) return extra;
     // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
@@ -70,7 +75,11 @@ export class RiskManager {
       const until = streak.lastClosedAt + this.cfg.lossStreakCooldownMinutes * 60_000;
       if (now < until) return { ok: false, reason: `cooling down after ${streak.count} losses in a row (until ${new Date(until).toISOString()})` };
     }
-    if (this.positionSize(pf, 0) <= 0) return { ok: false, reason: 'exposure cap or balance leaves no room for a minimum-size entry' };
+    if (this.positionSize(pf, 0) <= 0) {
+      // Say which limit binds: an empty account is not "fully invested".
+      const short = pf.cashSol - 0.01 < this.cfg.positionSizeSol * MIN_SIZE_FRACTION;
+      return { ok: false, reason: short ? `not enough cash (${pf.cashSol.toFixed(3)} SOL)` : 'exposure cap leaves no room for a minimum-size entry' };
+    }
     return { ok: true, reason: 'ok' };
   }
 

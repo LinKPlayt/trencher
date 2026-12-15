@@ -99,6 +99,8 @@ The bot needs a Solana RPC for its on-chain checks (wallet funding analysis and 
 
 For steadier results, create a free Helius account, copy your mainnet RPC URL (it contains your key), and set it as the `RPC_URL` secret. PublicNode stays as the fallback.
 
+**Live trading needs a private RPC.** Before every sell the bot reads how many tokens the wallet holds (`getTokenAccountsByOwner`). PublicNode refuses that request without a personal token, and Solana's public endpoint blocks Workers, so on the free endpoints alone a live sell can't start. When an endpoint refuses one kind of request, only that request is sent to the next endpoint: the endpoint stays in use for everything else. The app's **Settings › Wallet** card tests this by reading a wallet, and ticks "Solana RPC reads token balances" only when the read worked.
+
 ## 4. Open the app
 
 Open the Worker URL and enter the dashboard token. The engine starts as soon as the app makes its first request. If you never open it, the next cron run starts it within 5 minutes.
@@ -128,7 +130,19 @@ The Home Screen icon shows a badge with the number of unread alerts; it clears w
 - **Positions:** each open position with its logo, PnL, a price sparkline since entry, stop and trailing levels, a DexScreener chart link, and a **Sell** button.
 - **Activity:** a **Check any token** box at the top (paste an address or a DexScreener, pump.fun or Solscan link): it runs every safety filter on demand and shows each one passed or failed, the market numbers and the sell test. Nothing is bought. Below it: closed trades; **Scanned**, every token the bot checked recently, with the stage it stopped at and why in plain words ("creator launched 4 tokens in 24h"); strategy decisions with their reasons; and the live log.
 - **Insights:** the go-live checklist, performance (with **Export CSV** of every closed trade), exits by reason, shadow outcomes, filter quality, discovery source health, and **Cloudflare usage** against the Free plan's limits.
-- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, and trading settings.
+- **Settings:** notifications, trading controls, the **decision maker** (the scoring rules, or a self-learning model with its progress and what it has learned), the free-plan usage meter, trading settings, the paper account and the wallet (below).
+
+**Paper account** (Settings): the paper cash, equity, what was put in and the profit since the last reset.
+- **Set balance** tops up (or lowers) the cash. Open positions are kept. The amount added counts as money put in, not as profit, so the "since start" figure stays honest.
+- **Reset account** sells every open position at market, then starts again with the amount typed (or `PAPER_STARTING_SOL`). The equity curve, "since start", the daily loss limit and the losing-streak pause start again from the reset. Trade history, the journal and the paper record the go-live checklist reads are kept.
+- Each change is listed under the card. Both work in paper mode only: in live mode the balance is the wallet's.
+- When the paper cash runs out, a banner on Home says so and points here.
+
+**Wallet** (Settings): read-only. It shows the wallet's SOL, its tokens (the bot's open positions are tagged) and a copyable address:
+- With a bot key configured, the bot wallet. In paper mode the key is only used to work out the address; nothing is signed.
+- Without one, any wallet you choose to watch: paste its **public address**. The app refuses anything that looks like a private key or a recovery phrase and doesn't save it. Never paste a private key into any app or website. `WALLET_PUBLIC_KEY` in `[vars]` does the same from config.
+- **Use as paper balance** sets the paper cash to that wallet's SOL, to practise with what you would really trade.
+- **To trade with a real wallet** is a checklist of what live mode still needs, each item with the fix: a bot wallet, funded, an RPC that reads token balances, a runner that can send swaps, the paper record, the acknowledgement, and live mode itself.
 
 **Tap any token** (a position, a trade, a scanned token or a decision) for its details: links to DexScreener, RugCheck, Solscan and Birdeye; for trades, what was spent and got back, the hold time, the peak, the price path, why it bought and every sell; the bot's last safety verdict with a **Run full check** button; what the token did after the bot screened it (15 min, 1 h, 4 h, peak, low); and every buy/skip decision with its reasons. Tapping a trade notification opens that token's details.
 
@@ -183,6 +197,8 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 | POST | `/api/ensure` | start the engine and arm the alarm |
 | GET | `/api/overview?range=24h\|7d\|30d\|all` | everything the app's home screen needs in one call |
 | GET | `/api/equity?range=`, `/api/marks?id=` | equity curve; price marks for one position |
+| GET / POST | `/api/account` | the paper account (cash, equity, put in, profit, recent changes); `{"action":"set","sol":10}` sets the cash, `{"action":"reset","sol":5}` sells everything and starts again (`sol` optional: `PAPER_STARTING_SOL`). Paper mode only |
+| GET / POST | `/api/wallet?refresh=1` | wallet balances and the live-trading checklist; `{"address":"<public address>"}` watches a wallet, `{"address":null}` stops. Private keys are refused |
 | GET / POST | `/api/settings` | list the in-app settings; `{"changes":{"stopLossPct":20}}`, `{"changes":{"stopLossPct":null}}` resets one, `{"reset":true}` resets all |
 | GET | `/api/push/key` | VAPID public key |
 | POST | `/api/push/subscribe`, `/api/push/unsubscribe`, `/api/push/test` | manage push subscriptions |
@@ -190,18 +206,19 @@ Every route needs `authorization: Bearer <DASHBOARD_TOKEN>`.
 
 ## Going live
 
-Only do this after the go-live checklist on the dashboard has been green for a while in paper mode. The bot enforces part of this: in live mode it opens no new positions until its most recent 30 days of paper trading pass the six trading checks (`LIVE_REQUIRE_PAPER_PROOF = "true"` by default; the Insights tab shows the hold). Exits always run. Read [RESEARCH.md](RESEARCH.md) first: no strategy tested there made money after costs.
+Only do this after the go-live checklist on the dashboard has been green for a while in paper mode. **Settings › Wallet › To trade with a real wallet** lists every step below and ticks each one as it's done (`npm run wallet` prints the same list on Node). The bot enforces part of this: in live mode it opens no new positions until its most recent 30 days of paper trading pass the six trading checks (`LIVE_REQUIRE_PAPER_PROOF = "true"` by default; the Insights tab shows the hold). Exits always run. Read [RESEARCH.md](RESEARCH.md) first: no strategy tested there made money after costs.
 
 **Plan requirement:** live trading on Cloudflare needs the Workers Paid plan (set `CLOUDFLARE_PLAN = "paid"`). Confirming one swap takes more outbound requests than the Free plan's 50 per run, and a swap cut off half way could land on-chain without the bot recording it, so live mode refuses to start on Free. The Node runner (`npm start` on your own machine or server) is the free alternative for live trading.
 
 1. **Dedicated wallet.** Run `npm run wallet:new` locally. It writes `keys/bot.keypair.json` (gitignored) and prints the address. Never use a wallet that holds anything else.
-2. **Fund it small:** only what you can lose entirely. The bot keeps 0.02 SOL in reserve for fees and token-account rent.
-3. **Secrets:**
+2. **Add the key while still in paper mode:** `npx wrangler secret put WALLET_SECRET_KEY` and paste the JSON array from `keys/bot.keypair.json` (or a base58 key). The key goes only into Cloudflare's secret store, never into the app. In paper mode the bot only reads the wallet's address from it and signs nothing, so the Wallet card shows the bot wallet and its balance before any real trade.
+3. **Fund it small:** only what you can lose entirely. The card's "Funded" item turns green once the wallet holds one trade plus the 0.02 SOL the bot keeps for fees and token-account rent.
+4. **Private RPC:** `npx wrangler secret put RPC_URL` with your provider's URL (see [About the Solana RPC](#about-the-solana-rpc)).
+5. **Acknowledgement:**
    ```bash
-   npx wrangler secret put WALLET_SECRET_KEY    # paste the JSON array from keys/bot.keypair.json (or a base58 key)
    npx wrangler secret put LIVE_TRADING_ACK     # type: I_UNDERSTAND_THIS_TRADES_REAL_MONEY
    ```
-4. **Caps in `[vars]`:** start small.
+6. **Caps in `[vars]`:** start small. `CLOUDFLARE_PLAN = "paid"` goes here too.
    ```toml
    TRADING_MODE = "live"
    POSITION_SIZE_SOL = "0.02"
@@ -211,8 +228,8 @@ Only do this after the go-live checklist on the dashboard has been green for a w
    ```
    Compiled-in hard limits (1 SOL per trade, 5 SOL per day, 5M-lamport priority fee, 15% slippage) can't be raised from config.
    If a sell fails on-chain or expires (the price moved past the slippage limit, common in a dump), it retries straight away with double the slippage, then 30%, the compiled-in ceiling for sells. Getting out at a bad price beats holding a token to zero. A swap whose outcome is unknown is never retried blindly; the next reconcile settles it.
-5. `npm run cf:deploy`. The dashboard's mode pill turns red and reads **LIVE**. The bot reconciles cash and holdings with the chain on its first tick, and then every 20 ticks.
-6. Set alerts (`ALERT_WEBHOOK_URL` or Telegram), so you hear about every trade and every kill-switch or loss-limit event.
+7. `npm run cf:deploy`. The dashboard's mode pill turns red and reads **LIVE**. The bot reconciles cash and holdings with the chain on its first tick, and then every 20 ticks.
+8. Set alerts (`ALERT_WEBHOOK_URL` or Telegram), so you hear about every trade and every kill-switch or loss-limit event.
 
 Paper and live positions are kept in separate books; switching modes never mixes them.
 
@@ -258,4 +275,4 @@ Insights → **Cloudflare usage** shows today's numbers and projects them to a f
 
 ## Running on a server instead
 
-The same code runs under Node with `npm start` (state in `data/trencher.db`). It is the better choice if you want the full `chain` discovery source. Keep it alive with systemd or pm2. Stop it with Ctrl-C, or with `touch data/KILL` to also sell everything. `npm run ctl -- status|pause|resume|kill|reset` and `npm run report` work against the same database.
+The same code runs under Node with `npm start` (state in `data/trencher.db`). It is the better choice if you want the full `chain` discovery source. Keep it alive with systemd or pm2. Stop it with Ctrl-C, or with `touch data/KILL` to also sell everything. `npm run ctl -- status|pause|resume|kill|reset` and `npm run report` work against the same database. `npm run ctl -- balance <sol>` and `npm run ctl -- new-account [sol]` set or restart the paper balance (a new account needs every position closed first: use `kill`, or reset from the app). `npm run wallet` shows the bot wallet and the live checklist; for live trading on Node, set `WALLET_KEYPAIR_PATH=keys/bot.keypair.json`, a private `RPC_URL`, `LIVE_TRADING_ACK` and finally `TRADING_MODE=live` in `.env`.

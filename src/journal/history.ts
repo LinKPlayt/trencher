@@ -26,10 +26,10 @@ export class History {
     this.sql.run('INSERT OR REPLACE INTO marks (position_id, at, mult, value_sol) VALUES (?, ?, ?, ?)', positionId, now, mult, valueSol);
   }
 
-  /** Equity curve since `sinceMs` ago, thinned to at most `maxPoints` (last point always kept). */
-  equity(mode: string, sinceMs: number, now = Date.now(), maxPoints = 300): EquityPoint[] {
+  /** Equity curve since `sinceMs` ago and not before `notBefore` (an account reset), thinned to at most `maxPoints` (last point always kept). */
+  equity(mode: string, sinceMs: number, now = Date.now(), maxPoints = 300, notBefore = 0): EquityPoint[] {
     const rows = this.sql.all<{ at: number; equity_sol: number; cash_sol: number; exposure_sol: number; sol_usd: number | null }>(
-      'SELECT at, equity_sol, cash_sol, exposure_sol, sol_usd FROM equity WHERE mode = ? AND at >= ? ORDER BY at', mode, now - sinceMs);
+      'SELECT at, equity_sol, cash_sol, exposure_sol, sol_usd FROM equity WHERE mode = ? AND at >= ? ORDER BY at', mode, Math.max(now - sinceMs, notBefore));
     return thin(rows, maxPoints).map((r) => ({ at: r.at, equitySol: r.equity_sol, cashSol: r.cash_sol, exposureSol: r.exposure_sol, solUsd: r.sol_usd }));
   }
 

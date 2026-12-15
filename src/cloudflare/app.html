@@ -373,6 +373,23 @@
           <svg viewBox="0 0 24 24" width="18" height="18" style="vertical-align: -3px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
           in Safari, then <strong>Add to Home Screen</strong>. Open trencher from your Home Screen to get a full-screen app and notifications.</div>
       </div>
+      <div class="card" id="acctCard">
+        <h2><span id="acctTitle">Paper account</span> <span id="acctState" class="right"></span></h2>
+        <div id="acctFacts"></div>
+        <div id="acctEdit">
+          <form class="search" id="acctForm" autocomplete="off" style="margin-top: 12px">
+            <input id="acctInput" inputmode="decimal" placeholder="New balance in SOL" aria-label="New balance in SOL" spellcheck="false">
+            <button class="btn" type="submit">Set balance</button>
+          </form>
+          <button class="btn block danger" id="acctReset" style="margin-top: 10px">Reset account</button>
+        </div>
+        <div id="acctNote" class="muted" style="font-size: 13px; margin-top: 10px"></div>
+        <div id="acctEvents" class="list"></div>
+      </div>
+      <div class="card" id="walletCard">
+        <h2>Wallet <span id="walletState" class="right"></span></h2>
+        <div id="walletBody"><div class="muted" style="font-size: 14px">Loading…</div></div>
+      </div>
       <div class="card">
         <h2>Notifications</h2>
         <div id="pushText" class="muted" style="font-size: 14px; margin-bottom: 12px"></div>
@@ -614,7 +631,7 @@
     $('posCount').hidden = n === 0; $('posCount').textContent = String(n);
     renderHome(); renderPositions(); renderInsights();
     if (!$('tab-activity').hidden) renderActivity();
-    if (!$('tab-settings').hidden) { renderControls(); renderAbout(); renderGrad(); }
+    if (!$('tab-settings').hidden) { renderControls(); renderAbout(); renderGrad(); renderAccount(); }
   }
 
   function renderHome() {
@@ -626,8 +643,11 @@
     if (d.startError) b.push(['bad', 'Trader failed to start: ' + d.startError]);
     if (c.killed) b.push(['bad', 'Kill switch engaged (' + (c.reason || 'operator') + '). Positions are being sold. Reset it in Settings to trade again.']);
     else if (c.paused) b.push(['warn', 'Paused (' + (c.reason || 'operator') + '): no new entries; open positions are still managed.']);
+    else if (!e.gate.ok && /not enough cash/.test(e.gate.reason)) b.push(['warn', d.mode === 'paper'
+      ? 'Out of paper cash (' + fmt(e.cash, 3) + ' SOL left), so the bot can\'t buy. Top up or reset the account in Settings › Paper account.'
+      : 'The wallet balance is too low to buy (' + fmt(e.cash, 3) + ' SOL). Send SOL to the bot wallet to keep trading.']);
     else if (!e.gate.ok && /max open positions|exposure|max entries/.test(e.gate.reason)) b.push(['info', 'Fully invested for now (' + e.gate.reason + '). New buys resume when a position closes.']);
-    else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + friendlyTimes(e.gate.reason)]);
+    else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + friendlyTimes(e.gate.reason) + (d.mode === 'paper' && /daily loss limit/.test(e.gate.reason) ? '. It clears at 00:00 UTC, or when you reset the paper account (Settings › Paper account).' : '')]);
     if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
     if (e.stuckTicks > 0) b.push(['info', 'The engine recovered from ' + e.stuckTicks + ' hung tick' + (e.stuckTicks > 1 ? 's' : '') + ' (a data source stopped answering).']);
     if (d.rpc && d.rpc.calls > 20 && d.rpc.errors / d.rpc.calls > 0.3) b.push(['bad', 'The Solana RPC is refusing requests (' + (d.rpc.lastError || 'errors') + '). Rug checks that need it fail closed, so the bot cannot buy. Set a private RPC_URL secret (a free Helius key works).']);
@@ -1196,7 +1216,7 @@
 
   async function loadSettings() {
     try { settingsList = await api('/settings'); settingsDraft = null; renderSettings(); } catch (e) { $('settings').replaceChildren(el('div', { class: 'empty' }, e.message)); }
-    renderControls(); renderAbout(); renderGrad();
+    renderControls(); renderAbout(); renderGrad(); renderAccount(); loadWallet(false);
   }
   function renderSettings() {
     if (!settingsList) return;
@@ -1370,6 +1390,128 @@
     try { const g = await post('/graduation', { enabled: on }); if (data) data.graduation = g; renderGrad(); toast(on ? 'Graduation play on' : 'Graduation play off (open plays keep their exits)'); }
     catch (err) { toast(err.message); e.target.checked = !on; }
   });
+
+  // ---------- paper account ----------
+  function renderAccount() {
+    const a = data && data.account;
+    if (!a) return;
+    const live = a.mode === 'live';
+    $('acctTitle').textContent = live ? 'Account' : 'Paper account';
+    $('acctState').textContent = a.resetting ? 'resetting…' : a.since ? 'since ' + new Date(a.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    $('acctFacts').replaceChildren(el('div', { class: 'facts' },
+      el('div', {}, el('b', {}, fmt(a.cashSol, 3)), 'SOL cash'),
+      el('div', {}, el('b', {}, fmt(a.equitySol, 3)), 'SOL equity'),
+      live ? null : el('div', {}, el('b', {}, fmt(a.basisSol, 3)), 'SOL put in'),
+      live ? null : el('div', {}, el('b', { class: tone(a.pnlSol) }, signed(a.pnlSol, 3)), 'SOL profit')));
+    $('acctEdit').hidden = !a.editable;
+    $('acctReset').disabled = !!a.resetting;
+    $('acctInput').placeholder = 'Amount in SOL';
+    $('acctNote').textContent = live
+      ? 'In live mode the balance is your wallet\'s: send SOL to the bot wallet to add funds.'
+      : 'Play money for testing. Set balance keeps open positions, and profit is measured against what was put in, so a top-up doesn\'t count as a gain. Reset sells every open position and starts again with the amount typed (or ' + a.startingSol + ' SOL); trade history and the paper record are kept.';
+    $('acctEvents').replaceChildren(...(a.events || []).slice(0, 5).map((ev) => el('div', { class: 'item' },
+      el('div', { class: 'main' }, el('div', { class: 't' }, ev.kind === 'reset' ? 'Account reset' : ev.cashAfter >= ev.cashBefore ? 'Balance topped up' : 'Balance lowered'),
+        el('div', { class: 'sub' }, new Date(ev.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))),
+      el('div', { class: 'end num' }, fmt(ev.cashBefore, 3) + ' → ' + fmt(ev.cashAfter, 3) + ' SOL'))));
+  }
+  const parseSol = (s) => { const v = Number(String(s).trim().replace(',', '.')); return String(s).trim() !== '' && isFinite(v) ? v : null; };
+  async function setBalance(sol) {
+    try {
+      const a = await post('/account', { action: 'set', sol });
+      if (data) data.account = a;
+      $('acctInput').value = '';
+      renderAccount(); toast('Balance set to ' + fmt(a.cashSol, 3) + ' SOL'); refresh();
+    } catch (e) { toast(e.message); }
+  }
+  $('acctForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const sol = parseSol($('acctInput').value);
+    if (sol == null || sol < 0) { toast('Enter an amount in SOL'); return; }
+    setBalance(sol);
+  });
+  $('acctReset').addEventListener('click', async () => {
+    const a = data && data.account;
+    if (!a) return;
+    const typed = parseSol($('acctInput').value);
+    const sol = typed != null && typed >= 0 ? typed : a.startingSol;
+    const n = a.openPositions;
+    const ok = await confirmSheet('Reset the paper account?',
+      (n ? 'Sells ' + (n === 1 ? 'the open position' : 'all ' + n + ' open positions') + ' at market, then starts' : 'Starts') + ' again with ' + fmt(sol, 3)
+      + ' SOL. Profit, the daily loss limit and the losing-streak pause count from now. Trade history and the paper record are kept.', 'Reset to ' + fmt(sol, 3) + ' SOL', true);
+    if (!ok) return;
+    $('acctReset').disabled = true; $('acctState').textContent = 'resetting…';
+    try {
+      const r = await post('/account', { action: 'reset', sol });
+      if (data) data.account = r;
+      $('acctInput').value = '';
+      toast('Account reset to ' + fmt(r.cashSol, 3) + ' SOL' + (r.sold || r.closedAtLastValue ? ' (' + (r.sold + r.closedAtLastValue) + ' position' + (r.sold + r.closedAtLastValue === 1 ? '' : 's') + ' closed)' : ''));
+      refresh();
+    } catch (e) { toast(e.message); }
+    finally { renderAccount(); }
+  });
+
+  // ---------- wallet ----------
+  let wallet = null, walletAt = 0;
+  async function loadWallet(force) {
+    if (!force && wallet && Date.now() - walletAt < 30000) { renderWallet(); return; }
+    try { wallet = await api('/wallet' + (force ? '?refresh=1' : '')); walletAt = Date.now(); }
+    catch (e) { wallet = { error: e.message, readiness: [], tokens: [] }; }
+    renderWallet();
+  }
+  function renderWallet() {
+    const w = wallet;
+    if (!w) return;
+    const parts = [];
+    const sourceText = { live: 'The bot trades from this wallet.', key: 'Bot wallet key loaded. Paper mode: nothing is signed or sent.', env: 'Watching (read-only, WALLET_PUBLIC_KEY).', app: 'Watching (read-only). The bot cannot sign or send anything from it.' };
+    $('walletState').textContent = w.source === 'live' ? 'trading' : w.source === 'key' ? 'key loaded' : w.address ? 'watching' : 'not connected';
+    $('walletState').className = 'right ' + (w.source === 'live' ? 'good' : '');
+    if (w.address) {
+      const addr = w.address;
+      parts.push(el('div', { class: 'item' },
+        el('div', { class: 'main' }, el('div', { class: 't num' }, short(addr))),
+        el('div', { class: 'end' }, el('button', { class: 'btn', style: 'min-height: 32px; padding: 0 12px; font-size: 13px', onclick: async (e) => { try { await navigator.clipboard.writeText(addr); e.target.textContent = 'Copied'; } catch { toast('Copy failed'); } } }, 'Copy'))));
+      parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 6px' }, sourceText[w.source] || ''));
+      if (w.error) parts.push(el('div', { class: 'sub bad', style: 'font-size: 13px; margin-top: 6px' }, 'Could not read the wallet: ' + w.error));
+      else if (w.tokensError) parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 6px' }, /403|API key|refuse|blocked/i.test(w.tokensError)
+        ? 'Token balances need a private RPC: the free public ones refuse that request (see the checklist below).'
+        : 'Token balances unavailable: ' + w.tokensError));
+      const sol = data && data.engine && data.engine.solUsd;
+      parts.push(el('div', { class: 'facts' },
+        el('div', {}, el('b', {}, isNum(w.balanceSol) ? fmt(w.balanceSol, 4) : '–'), 'SOL' + (isNum(w.balanceSol) && sol ? ' ≈ ' + usd(w.balanceSol * sol) : '')),
+        el('div', {}, el('b', {}, w.tokensError ? '–' : String(w.tokens.length)), 'tokens held'),
+        el('div', {}, el('b', {}, isNum(w.emptyTokenAccounts) && !w.tokensError ? String(w.emptyTokenAccounts) : '–'), 'empty token accounts'),
+        el('div', {}, el('b', {}, w.checkedAt ? ago(w.checkedAt) : '–'), 'checked')));
+      if (w.tokens.length) parts.push(el('div', { class: 'list', style: 'margin-top: 6px' }, ...w.tokens.slice(0, 8).map((t) => el('div', { class: 'item' },
+        el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol || short(t.mint), t.held ? el('span', { class: 'tag' }, 'BOT POSITION') : null), el('div', { class: 'sub num' }, short(t.mint))),
+        el('div', { class: 'end num' }, t.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 2 }))))));
+      const btns = [el('button', { class: 'btn', onclick: () => loadWallet(true) }, 'Refresh')];
+      if (data && data.account && data.account.editable && isNum(w.balanceSol)) btns.push(el('button', { class: 'btn', onclick: async () => {
+        if (await confirmSheet('Use this balance for paper trading?', 'Sets the paper balance to ' + fmt(w.balanceSol, 4) + ' SOL, the amount in this wallet, so practice runs at your real size. Nothing is moved.', 'Set paper balance')) setBalance(+w.balanceSol.toFixed(4));
+      } }, 'Use as paper balance'));
+      if (w.source === 'app') btns.push(el('button', { class: 'btn', onclick: async () => { try { wallet = await post('/wallet', { address: null }); walletAt = Date.now(); renderWallet(); toast('Stopped watching'); } catch (e) { toast(e.message); } } }, 'Stop watching'));
+      parts.push(el('div', { class: 'grid2', style: 'margin-top: 10px' }, ...btns));
+    } else {
+      if (w.error) parts.push(el('div', { class: 'sub bad', style: 'font-size: 13px' }, w.error));
+      const input = el('input', { placeholder: 'Wallet address (public)', 'aria-label': 'Wallet public address', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
+      const form = el('form', { class: 'search', autocomplete: 'off', onsubmit: async (e) => {
+        e.preventDefault();
+        const v = input.value.trim();
+        if (!v) return;
+        input.value = ''; // never keep what was pasted around (in case it was a private key)
+        try { wallet = await post('/wallet', { address: v }); walletAt = Date.now(); renderWallet(); toast('Watching ' + short(wallet.address)); } catch (err) { toast(err.message); }
+      } }, input, el('button', { class: 'btn', type: 'submit' }, 'Watch'));
+      parts.push(el('div', { class: 'muted', style: 'font-size: 14px; margin-bottom: 10px' }, 'See a wallet\'s SOL and tokens here, read-only. Paste its public address. Never paste a private key or recovery phrase into any app.'), form);
+    }
+    if (w.readiness && w.readiness.length) {
+      const done = w.readiness.filter((r) => r.ok).length;
+      parts.push(el('h3', { class: 'setgroup', style: 'margin-top: 16px' }, 'To trade with a real wallet · ' + done + ' / ' + w.readiness.length));
+      parts.push(el('div', null, ...w.readiness.map((r) => el('div', { class: 'check' },
+        el('div', { class: 'ic ' + (r.ok ? 'ok' : 'no'), 'aria-label': r.ok ? 'done' : 'not yet' }, r.ok ? '✓' : '·'),
+        el('div', { style: 'min-width: 0; overflow-wrap: anywhere' }, el('div', { class: 't' }, r.label), el('div', { class: 'd' }, r.detail), !r.ok && r.fix ? el('div', { class: 'd', style: 'color: var(--ink)' }, r.fix) : null)))));
+      if (w.limits) parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, 'Live limits: at most ' + w.limits.maxTradeSol + ' SOL a trade and ' + w.limits.maxDailySpendSol + ' SOL of buys a day; ' + w.limits.reserveSol + ' SOL always stays in the wallet for fees. The wallet key is only ever set as a secret on the server, never in this app.'));
+    }
+    $('walletBody').replaceChildren(...parts);
+  }
 
   // ---------- daily recap ----------
   // The server keeps the hour in UTC; the phone shows and picks it in local time.

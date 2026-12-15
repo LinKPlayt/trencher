@@ -635,6 +635,12 @@ export class Engine {
     for (const p of [...this.d.portfolio.positions]) await this.exit(p.mint, 1, reason);
   }
 
+  /** A sell of this token is in flight. */
+  isSelling(mint: string): boolean { return this.selling.has(mint); }
+
+  /** Writes an equity point now (after a balance change, so the chart starts from it). */
+  snapshotEquity() { this.recordEquity(true); }
+
   positions(): readonly Position[] { return this.d.portfolio.positions; }
 
   status(): EngineStatus {

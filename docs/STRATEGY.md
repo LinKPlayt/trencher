@@ -37,7 +37,9 @@ watchlist due ─► pre-screen (batched market data) ─► full screen (RugChe
   - `MAX_DAILY_LOSS_SOL` is hit: today's closed-trade losses plus open positions currently marked below their cost (open gains don't offset anything)
   - `MAX_ENTRIES_PER_DAY` is reached
   - a losing-streak cooldown is running (`LOSS_STREAK_LIMIT` losses in a row → `LOSS_STREAK_COOLDOWN_MINUTES`)
-  - `MAX_EXPOSURE_SOL` or the balance leaves no room for a minimum-size entry
+  - `MAX_EXPOSURE_SOL` leaves no room for a minimum-size entry, or the cash doesn't cover one ("not enough cash": in paper mode, top up or reset in Settings › Paper account)
+  - a paper account reset is selling the open positions
+  - In paper mode a reset starts the daily loss limit and the losing-streak count again; a top-up changes neither.
 - **Market regime** (`REGIME_FILTER`): meme coins trade with SOL and with the launch market as a whole, so the bot checks the backdrop before every entry.
   - **Risk-off, no entries:** SOL fell at least `REGIME_SOL_RISKOFF_PCT` (6%) in the last hour.
   - **Caution, half size:** SOL fell at least `REGIME_SOL_CAUTION_PCT` (3%) in the last hour; or the median 60-minute return of tokens screened in the last 6 hours is below `REGIME_COLD_MEDIAN_X60` (0.8x, at least 10 samples); or 60% or more of them rugged.

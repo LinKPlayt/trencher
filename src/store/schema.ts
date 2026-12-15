@@ -1,5 +1,5 @@
 /** Schema migrations, shared by every runtime. Never edit a released migration: add a new one. */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const MIGRATIONS: Record<number, string> = {
   1: `
@@ -229,5 +229,18 @@ export const MIGRATIONS: Record<number, string> = {
   11: `
     -- "Never re-buy a loser" is checked against the trade history by mint before every screening.
     CREATE INDEX IF NOT EXISTS positions_mint ON positions(mint, closed_at);
+  `,
+  12: `
+    -- Paper balance changes made from the app (top-ups, withdrawals, account resets). Profit counts from them.
+    CREATE TABLE capital (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      mode        TEXT NOT NULL,
+      at          INTEGER NOT NULL,
+      kind        TEXT NOT NULL,
+      cash_before REAL NOT NULL,
+      cash_after  REAL NOT NULL,
+      basis_after REAL NOT NULL,
+      note        TEXT
+    );
   `,
 };

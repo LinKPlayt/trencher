@@ -26,10 +26,15 @@ npm run watch                 # live launch/graduation feed + source health (--b
 npm start                     # run the autonomous loop (paper by default)
 npm run report                # performance, filter quality, go-live checklist (--days=7, --json)
 npm run ctl -- status         # pause | resume | kill | reset
+npm run ctl -- balance 10     # paper: set the cash balance (open positions are kept)
+npm run ctl -- new-account    # paper: start again with PAPER_STARTING_SOL (or: new-account 8)
+npm run wallet                # the bot wallet's balance and what live trading still needs
 npm test                      # offline unit tests
 ```
 
 State is kept in `data/trencher.db` (SQLite): the watchlist, creator history, known rugs, the journal and positions. Emergency stop: `touch data/KILL` (or `npm run ctl -- kill`). Either one stops entries and sells every open position.
+
+**Out of paper money?** Top up or reset the paper account, either from the app (**Settings › Paper account**) or with `npm run ctl`. A top-up keeps open positions and doesn't count as profit. A reset sells everything and starts again; the trade history and the paper record the go-live checklist reads are kept either way.
 
 ## Deploy to Cloudflare
 
@@ -51,7 +56,7 @@ The Worker serves a mobile-first web app you install to your Home Screen:
 2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
 3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
 
-What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and a self-learning decision maker, a free-plan usage meter, and risk settings you can change from the phone. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and a self-learning decision maker, a free-plan usage meter, risk settings you can change from the phone, a **paper account** you can top up or reset, and a **wallet** card: the bot wallet's SOL and tokens (or any wallet you watch by its public address, read-only), with a checklist of what trading with a real wallet still needs. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
 
 ## How it works
 
@@ -102,7 +107,8 @@ src/
   store/                 Sql interface, migrations, Node SQLite driver
   node/                  Node-only env loading
   cloudflare/            Worker, Durable Object trader, DO SQLite adapter, iPhone web app (HTML, manifest, service worker, icons)
-  cli/                   check, scan, watch, report, ctl, wallet:new
+  wallet/                read-only wallet balances (SOL + SPL/Token-2022), address checks
+  cli/                   check, scan, watch, report, ctl, wallet, wallet:new
 tests/                   offline unit tests
 research/                offline strategy research scripts (not part of the app; see research/README.md)
 docs/                    deploy guide, strategy & measurement, research results, filters, discovery, bundles, roadmap

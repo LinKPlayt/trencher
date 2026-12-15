@@ -23,7 +23,7 @@ enabled = true
 # Non-secret settings. Secrets (never put them here) are set with `wrangler secret put`:
 #   DASHBOARD_TOKEN    required, 16+ random chars: protects the API and controls
 #   RPC_URL            recommended: a private RPC (the URL usually contains an API key)
-#   WALLET_SECRET_KEY  only for TRADING_MODE=live (base58 or JSON array)
+#   WALLET_SECRET_KEY  the bot wallet (base58 or JSON array); needed for live, shows the wallet in paper mode
 #   LIVE_TRADING_ACK   only for TRADING_MODE=live
 #   SEND_RPC_URL       optional: separate (staked / Jito) RPC for sending transactions
 #   JUPITER_API_KEY    optional: Jupiter API key (higher rate limits)

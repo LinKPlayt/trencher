@@ -60,7 +60,7 @@ export class TraderAgent {
         const restored = new UsageMeter(config.engine.subrequestBudget, Date.now, saved);
         restored.rows(this.usage.snapshot().today.rowsRead, this.usage.snapshot().today.rowsWritten);
         this.usage = restored;
-        this.app = await createApp(config, this.sql, { usage: this.usage, leanStorage: config.engine.cloudflarePlan === 'free' });
+        this.app = await createApp(config, this.sql, { usage: this.usage, leanStorage: config.engine.cloudflarePlan === 'free', runtime: 'cloudflare' });
       } catch (err) {
         // Keep the object up so the dashboard can show what is wrong (e.g. missing live-mode secrets).
         this.startError = String(err);
@@ -180,12 +180,14 @@ export class TraderAgent {
       report: buildReport(this.sql, app.config.mode, Date.now(), 30 * 86_400_000),
       paperProof: app.paperProof(),
       graduation: app.graduationInfo(),
-      equity: app.history.equity(app.config.mode, rangeMs(range)),
+      equity: app.history.equity(app.config.mode, rangeMs(range), Date.now(), 300, app.portfolio.accountSince),
       discovery: app.discovery.hub.stats(),
       rpc: app.discovery.rpc.health(),
       usage: this.usageInfo(app),
       push: { subscriptions: app.push.count },
-      startingSol: app.config.wallet.paperStartingSol,
+      // What was put in since the last reset: "since start" profit and the chart's baseline are measured against it.
+      startingSol: app.config.mode === 'paper' ? app.portfolio.basisSol : null,
+      account: app.account(),
     };
   }
 
@@ -224,7 +226,9 @@ export class TraderAgent {
         case '/trades.csv': return csv(app.portfolio.closedTrades(10_000), app.config.mode);
         case '/logs': return json(this.logs.slice(-limit));
         case '/overview': return json(this.overview(app, url.searchParams.get('range') ?? '24h'));
-        case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h')));
+        case '/equity': return json(app.history.equity(app.config.mode, rangeMs(url.searchParams.get('range') ?? '24h'), Date.now(), 300, app.portfolio.accountSince));
+        case '/account': return json(app.account());
+        case '/wallet': return json(await app.wallet(url.searchParams.get('refresh') === '1'));
         case '/marks': return json(app.history.marks(Number(url.searchParams.get('id'))));
         case '/settings': return json(app.overrides.list());
         case '/lab': return json(app.lab());
@@ -288,6 +292,26 @@ export class TraderAgent {
         const c = app.recap.setConfig({ ...(body.enabled !== undefined ? { enabled: body.enabled } : {}), ...(body.hourUtc !== undefined ? { hourUtc: body.hourUtc } : {}) });
         return json({ ...c, preview: app.recap.build() });
       } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/account') {
+      const body = (await req.json().catch(() => ({}))) as { action?: string; sol?: unknown };
+      const sol = body.sol === undefined || body.sol === null || body.sol === '' ? undefined : Number(body.sol);
+      try {
+        if (body.action === 'set') {
+          if (sol === undefined) return json({ error: 'sol is required' }, 400);
+          return json(app.setBalance(sol));
+        }
+        if (body.action === 'reset') return json(await app.resetAccount(sol));
+        return json({ error: 'action must be set|reset' }, 400);
+      } catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
+    }
+
+    if (req.method === 'POST' && path === '/wallet') {
+      const body = (await req.json().catch(() => ({}))) as { address?: unknown };
+      if (body.address !== null && typeof body.address !== 'string') return json({ error: 'address must be a string, or null to stop watching' }, 400);
+      try { return json(await app.watchWallet(body.address)); }
+      catch (err) { return json({ error: String(err instanceof Error ? err.message : err) }, 400); }
     }
 
     if (req.method === 'POST' && path === '/settings') {

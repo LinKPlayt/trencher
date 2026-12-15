@@ -167,7 +167,18 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] A restart no longer re-signals tokens the play already holds or traded
 - [x] Signals record Jupiter's 5-minute volume at entry (`entryVolume5mUsd`), to compare live behaviour with the backtest
 
+## Phase 25: Paper account and wallet groundwork
+- [x] Paper balance can be set (a top-up keeps open positions) or reset (sells everything at market, then starts again), from the app's Settings, the API or `npm run ctl -- balance | new-account`
+- [x] Money put in is tracked separately from profit (a `capital` ledger, schema v12): a top-up isn't shown as a gain; the equity curve, "since start", the daily loss limit and the losing-streak pause start again at a reset. Trade history and the paper record are kept
+- [x] Entries are held while a reset sells; positions with no sell route are closed at their last value
+- [x] Out-of-cash is told apart from a full exposure cap (it used to show "Fully invested"); a Home banner points to the top-up
+- [x] Wallet card: SOL and SPL / Token-2022 balances of the bot wallet, or any wallet watched by its public address (read-only). Private keys and recovery phrases are refused, never saved or logged
+- [x] A configured key shows the bot wallet in paper mode too (address only, nothing signed), so it can be funded and checked before going live
+- [x] "To trade with a real wallet" checklist (key, funded, RPC, runner, paper record, acknowledgement, mode) with the fix for each, in the app and `npm run wallet`
+- [x] RPC: an endpoint that refuses one request type without an API key (PublicNode and token-account reads) is no longer benched for 30 minutes; only that request moves to the next endpoint
+
 ## Next
+- Live trading on Workers Free is not possible (a swap needs more requests than a run allows): the Node runner or Workers Paid
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
 - Jito bundles with tips for sends, and dynamic priority fees from recent fee levels
@@ -181,4 +192,6 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - Rug detection relies partly on RugCheck's feed. A rug it misses or reports late is caught by the liquidity-drop exit or the stop loss instead, at a worse price.
 - Paper fills are the quote minus a flat haircut. Real fills in busy minutes can be worse, so compare live results with paper results before scaling.
 - RugCheck's and DexScreener's public APIs are rate-limited, and the public Solana RPC throttles wallet-history calls. Use a private RPC.
+- The free public RPCs refuse token-account reads, which every live sell needs: live trading needs a private `RPC_URL`.
+- In live mode the app doesn't track deposits and withdrawals: profit there comes from the trade record, not from the balance.
 - Paper data from the old JSON portfolio file (before the SQL journal) is not migrated.
