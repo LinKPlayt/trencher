@@ -186,9 +186,16 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] Home banners for a wallet not backed up yet or locked by a token change
 - [x] Node: `npm run wallet -- create | import | withdraw | watch`; `keys/bot.keypair.json` used without editing `.env`
 
+## Phase 27: Live trading details
+- [x] Live entries sized to what the executor accepts: the per-trade cap and the 0.02 SOL wallet reserve are part of the risk check, so a wallet that can't afford a trade says "not enough cash" instead of failing every tick; entries close with a clear reason once the live daily spend cap is used up (resets at 00:00 UTC)
+- [x] A live buy that went through on-chain is always booked, even when the book's cash lags the wallet (it was refused before, leaving tokens nothing tracked or sold); a new live book starts with no cash until the first wallet read
+- [x] A sell that timed out but landed is booked from its own transaction on the next try (it used to sell a take-profit twice, or book the exit as a total loss when nothing was left); the wallet sync does the same
+- [x] Rent back from empty token accounts: shown in the wallet card with a button, `npm run wallet -- reclaim`, and automatic in live mode (close-account transaction checked on mainnet by simulation)
+- [x] Deposit QR code, made on the server (no outside service); the equity chart's labels stay readable over the line
+
 ## Next
 - Live trading on Workers Free is not possible (a swap needs more requests than a run allows): the Node runner or Workers Paid
-- A QR code for deposits; SPL token withdrawals (SOL only for now)
+- SPL token withdrawals (SOL only for now), and selling tokens in the wallet the bot doesn't track
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
 - Jito bundles with tips for sends, and dynamic priority fees from recent fee levels

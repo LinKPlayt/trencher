@@ -32,11 +32,24 @@ const MIN_SIZE_FRACTION = 0.5;
  * The strategy proposes; only the risk manager approves entries, sizes them, and decides exits.
  */
 export class RiskManager {
+  /** SOL always left in cash for fees (live: the executor's wallet reserve on top). */
+  private reserve: number;
+  /** Live: the executor's per-trade cap. Entries are cut to it, so the cash they need is measured after the cut. */
+  private maxTrade: number;
+  /** Live: SOL the executor lets the bot spend on buys per UTC day. */
+  private maxDailySpend: number;
+
   /**
    * @param entryGate extra condition for new entries, given the strategy asking (undefined = the main strategy).
    * Live mode: paper trading must have proven that strategy.
+   * @param opts live mode: the executor's wallet reserve, per-trade cap and daily spend cap, so entries fit them.
    */
-  constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: (strategy?: string) => Gate) {}
+  constructor(private cfg: RiskConfig, private controls?: Controls, private entryGate?: (strategy?: string) => Gate,
+    opts: { cashReserveSol?: number; maxTradeSol?: number; maxDailySpendSol?: number } = {}) {
+    this.reserve = opts.cashReserveSol ?? 0.01;
+    this.maxTrade = opts.maxTradeSol ?? Infinity;
+    this.maxDailySpend = opts.maxDailySpendSol ?? Infinity;
+  }
 
   /** Set while something must not race new entries (an account reset selling everything). Not persisted. */
   private holdReason?: string;
@@ -54,6 +67,13 @@ export class RiskManager {
     if (this.holdReason) return { ok: false, reason: this.holdReason };
     const extra = this.entryGate?.(strategy);
     if (extra && !extra.ok) return extra;
+    // The executor would refuse the buy anyway; closing entries here says why, once, instead of failing every tick.
+    if (this.maxDailySpend < Infinity) {
+      const spent = pf.spentToday(now);
+      if (spent + this.minSize() > this.maxDailySpend + 1e-9) {
+        return { ok: false, reason: `live daily spend cap reached (${spent.toFixed(3)} of ${this.maxDailySpend} SOL; resets at 00:00 UTC)` };
+      }
+    }
     // Losses still sitting in open positions count too: otherwise the bot keeps buying while it is already
     // deep under water, and only notices once those positions are finally sold.
     const realised = pf.realisedPnlToday(now);
@@ -77,7 +97,7 @@ export class RiskManager {
     }
     if (this.positionSize(pf, 0) <= 0) {
       // Say which limit binds: an empty account is not "fully invested".
-      const short = pf.cashSol - 0.01 < this.cfg.positionSizeSol * MIN_SIZE_FRACTION;
+      const short = pf.cashSol - this.reserve < this.minSize();
       return { ok: false, reason: short ? `not enough cash (${pf.cashSol.toFixed(3)} SOL)` : 'exposure cap leaves no room for a minimum-size entry' };
     }
     return { ok: true, reason: 'ok' };
@@ -100,7 +120,7 @@ export class RiskManager {
     // would leave a record of one time of day only.
     const perHour = Math.max(1, Math.ceil(lim.maxEntriesPerDay / 24));
     if (pf.entriesSince(now - 3_600_000, only) >= perHour) return { ok: false, reason: `${perHour} in the last hour (the daily cap is spread over the day)` };
-    if (pf.cashSol - 0.01 < lim.sizeSol) return { ok: false, reason: 'not enough cash' };
+    if (pf.cashSol - this.reserve < Math.min(lim.sizeSol, this.maxTrade)) return { ok: false, reason: `not enough cash (${pf.cashSol.toFixed(3)} SOL)` };
     return { ok: true, reason: 'ok' };
   }
 
@@ -112,10 +132,13 @@ export class RiskManager {
     const base = this.cfg.positionSizeSol;
     const c = Math.max(0, Math.min(1, conviction));
     const wanted = this.cfg.sizeByConviction ? base * (0.5 + c) : base;
-    const room = Math.min(this.cfg.maxExposureSol - pf.exposureSol(MAIN), pf.cashSol - 0.01 /* keep fee reserve */);
-    const size = Math.min(wanted, room);
-    return size >= base * MIN_SIZE_FRACTION ? +size.toFixed(4) : 0;
+    const room = Math.min(this.cfg.maxExposureSol - pf.exposureSol(MAIN), pf.cashSol - this.reserve);
+    const size = Math.min(wanted, room, this.maxTrade);
+    return size >= this.minSize() - 1e-9 ? +size.toFixed(4) : 0;
   }
+
+  /** The smallest entry worth making: half the base size, or the live per-trade cap if that is smaller. */
+  private minSize() { return Math.min(this.cfg.positionSizeSol * MIN_SIZE_FRACTION, this.maxTrade); }
 
   /**
    * Decides whether to sell some or all of a position. Order matters: protective exits first,

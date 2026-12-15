@@ -7,6 +7,7 @@ import type { Portfolio } from '../portfolio/portfolio.js';
 import type { BuyFill, Executor, SellFill } from './executor.js';
 import type { Signer } from './signer.js';
 import { signTransaction, toBase64 } from './transaction.js';
+import { findClosable, reclaimRent } from '../wallet/rent.js';
 
 /**
  * Ceilings compiled into the code. Configuration can only LOWER these, never raise them:
@@ -27,6 +28,11 @@ export const HARD_LIMITS = {
 export function sellSlippageLadder(baseBps: number): number[] {
   const cap = HARD_LIMITS.maxSellSlippageBps;
   return [...new Set([baseBps, Math.min(baseBps * 2, cap), cap].map((b) => Math.min(Math.max(1, Math.round(b)), cap)))].sort((a, b) => a - b);
+}
+
+/** A swap sent but neither confirmed nor expired in time: it may still have landed. */
+export class OutcomeUnknown extends Error {
+  constructor(readonly signature: string, message: string) { super(message); this.name = 'OutcomeUnknown'; }
 }
 
 /** A swap that definitely did NOT execute (slippage exceeded, expired): safe to retry. */
@@ -59,6 +65,8 @@ interface TxMeta {
 }
 
 const CONFIRM_TIMEOUT_MS = 75_000;
+/** Empty token accounts (each holding ~0.002 SOL of rent) that make closing them worth a transaction. */
+const AUTO_RECLAIM_MIN = 3;
 const REBROADCAST_MS = 2_000;
 
 /**
@@ -68,6 +76,8 @@ const REBROADCAST_MS = 2_000;
 export class LiveExecutor implements Executor {
   readonly kind = 'live' as const;
   private limits: LiveLimits;
+  /** Sells whose outcome was unknown (timed out), by mint: checked before selling that token again. Memory only. */
+  private unsettledSells = new Map<string, string>();
 
   constructor(
     private jup: JupiterClient,
@@ -111,7 +121,7 @@ export class LiveExecutor implements Executor {
       result = await this.execute(q);
     } catch (err) {
       // Outcome unknown (timeout): if the tokens arrived anyway, book them rather than orphan them.
-      if (!String(err).includes('outcome unknown')) throw err;
+      if (!(err instanceof OutcomeUnknown)) throw err;
       await sleep(5_000);
       const got = (await this.tokenBalance(mint)) - before;
       if (got <= 0n) throw err;
@@ -130,6 +140,10 @@ export class LiveExecutor implements Executor {
    * exactly when an exit matters most). An "outcome unknown" timeout is never retried blindly.
    */
   async sell(mint: string, tokenAmountRaw: bigint): Promise<SellFill> {
+    // An earlier sell of this token timed out: if it landed after all, that is this sell. Selling again would sell
+    // twice (a take-profit) or find nothing left and book the exit as a total loss.
+    const landed = await this.settleEarlierSell(mint);
+    if (landed) return landed;
     const ladder = sellSlippageLadder(this.limits.slippageBps);
     for (let i = 0; ; i++) {
       // Never try to sell more than we actually hold on-chain (partial fills, manual transfers).
@@ -142,10 +156,32 @@ export class LiveExecutor implements Executor {
         const route = routeOf(q) + (i > 0 ? ` (retry ${i}, ${ladder[i]! / 100}% slippage)` : '');
         return { solReceived: Math.max(0, this.solDelta(meta)), route, signature };
       } catch (err) {
+        if (err instanceof OutcomeUnknown) this.unsettledSells.set(mint, err.signature);
         if (i + 1 >= ladder.length || !retryableSwapError(err)) throw err;
         log.warn(`sell failed, retrying with ${ladder[i + 1]! / 100}% slippage`, { mint, err: String(err).slice(0, 160) });
       }
     }
+  }
+
+  /** The fill of an earlier timed-out sell of `mint` if it landed; undefined if it didn't (or there was none). */
+  private async settleEarlierSell(mint: string): Promise<SellFill | undefined> {
+    const signature = this.unsettledSells.get(mint);
+    if (!signature) return undefined;
+    const st = await this.rpc.call<{ value: ({ err: unknown; confirmationStatus?: string } | null)[] }>(
+      'getSignatureStatuses', [[signature], { searchTransactionHistory: true }]);
+    const s = st.value[0];
+    // Not found: its blockhash has expired by now (the timeout outlasts it), so it never will land.
+    if (!s || s.err || !(s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized')) {
+      if (!s || s.err) this.unsettledSells.delete(mint);
+      if (s && !s.err) throw new Error(`earlier sell ${signature} is still processing - not selling twice`);
+      return undefined;
+    }
+    // Forgotten only once its fill is read: if that fails, the next try checks again rather than selling twice.
+    const meta = await this.fetchMeta(signature);
+    this.unsettledSells.delete(mint);
+    if (meta.err) return undefined;
+    log.warn('sell confirmed late', { mint, signature });
+    return { solReceived: Math.max(0, this.solDelta(meta)), route: 'confirmed late', signature };
   }
 
   valueOf(mint: string, tokenAmountRaw: bigint): Promise<number> {
@@ -159,9 +195,34 @@ export class LiveExecutor implements Executor {
       const onChain = await this.tokenBalance(p.mint);
       if (onChain < BigInt(p.tokensHeld)) {
         log.warn(`reconcile: ${p.symbol} on-chain ${onChain} < book ${p.tokensHeld}`, { mint: p.mint });
-        if (onChain === 0n) pf.close(p.mint, 0, 'reconcile: tokens no longer in wallet');
-        else pf.setTokensHeld(p.mint, onChain);
+        if (onChain === 0n) {
+          // Gone because a timed-out sell landed after all: book what it brought in, not a total loss.
+          let landed: SellFill | undefined;
+          try { landed = await this.settleEarlierSell(p.mint); } catch { continue; /* still processing: next pass */ }
+          if (landed) pf.close(p.mint, landed.solReceived, 'sold (confirmed late)', { route: landed.route, signature: landed.signature });
+          else pf.close(p.mint, 0, 'reconcile: tokens no longer in wallet');
+        } else pf.setTokensHeld(p.mint, onChain);
       }
+    }
+    await this.reclaimRent(pf);
+  }
+
+  /**
+   * Sells leave empty token accounts, each locking ~0.002 SOL of rent (about 4% of a 0.05 SOL trade). Once a few have
+   * piled up, close them (one transaction a pass at most); held tokens keep theirs. Never fails the reconcile.
+   */
+  private async reclaimRent(pf: Portfolio) {
+    try {
+      const keep = new Set(pf.positions.map((p) => p.mint));
+      const found = (await findClosable(this.rpc, this.signer.address)).filter((a) => !keep.has(a.mint));
+      if (found.length < AUTO_RECLAIM_MIN) return;
+      const r = await reclaimRent(this.rpc, this.signer, { found, maxTx: 1 });
+      if (r.closed) {
+        pf.setCash(pf.cashSol + r.lamports / LAMPORTS_PER_SOL);
+        log.info(`closed ${r.closed} empty token accounts: ${(r.lamports / LAMPORTS_PER_SOL).toFixed(4)} SOL of rent back`, { sig: r.signatures[0] });
+      } else if (r.error) log.warn('closing empty token accounts failed', { err: r.error, sig: r.signatures[0] });
+    } catch (err) {
+      log.debug('rent reclaim skipped', { err: String(err).slice(0, 160) });
     }
   }
 
@@ -194,7 +255,7 @@ export class LiveExecutor implements Executor {
       if (Date.now() - lastSend >= REBROADCAST_MS) { lastSend = Date.now(); await send().catch(() => undefined); }
     }
     // Unknown outcome: the caller must not assume either way. reconcile() fixes the book on the next pass.
-    throw new Error(`swap ${signature} not confirmed within ${CONFIRM_TIMEOUT_MS / 1000}s - outcome unknown, will reconcile`);
+    throw new OutcomeUnknown(signature, `swap ${signature} not confirmed within ${CONFIRM_TIMEOUT_MS / 1000}s - outcome unknown, will reconcile`);
   }
 
   private async fetchMeta(signature: string): Promise<TxMeta> {

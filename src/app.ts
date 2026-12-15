@@ -27,6 +27,8 @@ import { looksLikeSecret, parseAddress, WalletReader, type WalletSource, type Wa
 import { WalletVault, VaultLocked, type VaultMeta } from './wallet/vault.js';
 import { accountsFromPhrase, accountsFromSecret, encodeKey, newPhrase } from './wallet/keys.js';
 import { LAMPORTS, RENT_EXEMPT_MIN_LAMPORTS, sendTransfer, TRANSFER_FEE_LAMPORTS, type TransferResult } from './wallet/transfer.js';
+import { reclaimRent, type ReclaimResult } from './wallet/rent.js';
+import { qrPath } from './wallet/qr.js';
 import { hostOf, RPC_SECRET, type AppSettingsState } from './wallet/appSettings.js';
 import { HARD_LIMITS } from './execution/live.js';
 import { RiskManager } from './risk/riskManager.js';
@@ -97,6 +99,8 @@ export interface App {
   removeWallet(address: string): Promise<WalletInfo>;
   /** Sends SOL from the bot wallet to another address ('max' = everything that can go). */
   withdraw(to: string, sol: number | 'max'): Promise<TransferResult & { sol: number; wallet: WalletInfo }>;
+  /** Closes the bot wallet's empty token accounts (not those of tokens it holds), returning their rent as SOL. */
+  reclaimRent(): Promise<ReclaimResult & { sol: number; wallet: WalletInfo }>;
   /** Saves (tested first) or clears a private RPC URL, sealed in the vault. Takes effect when the app restarts. */
   saveRpc(url: string | null): Promise<{ host?: string; answersTokenReads: boolean }>;
   /** What still stops going live from the app (empty = ready), not counting the acknowledgement and the switch itself. */
@@ -123,6 +127,10 @@ export interface WalletInfo {
   tokens: (WalletToken & { symbol?: string; held: boolean })[];
   tokenAccounts?: number;
   emptyTokenAccounts?: number;
+  /** The bot wallet's address as a QR code (an SVG path on a size x size grid), for deposits from another device. */
+  qr?: { size: number; d: string };
+  /** Empty token accounts the bot wallet can close, and the SOL their rent returns. */
+  reclaimable?: { accounts: number; sol: number };
   error?: string;
   /** Token balances could not be read (the RPC refused); the SOL balance may still be known. */
   tokensError?: string;
@@ -131,7 +139,7 @@ export interface WalletInfo {
   /** The wallet saved in the app (encrypted), if any. */
   vault?: Omit<VaultMeta, 'address'> & { locked?: string };
   /** What can be done with the wallet from the app, and why not when it can't. */
-  manage: { create: boolean; import: boolean; remove: boolean; withdraw: boolean; why?: string };
+  manage: { create: boolean; import: boolean; remove: boolean; withdraw: boolean; reclaim: boolean; why?: string };
   /** Saved from the app: a private RPC (host only), the acknowledgement, a mode choice. */
   appSettings: { rpcHost?: string; rpcPending?: boolean; ackInApp: boolean; modeChoice?: 'paper' | 'live' };
   /** What live trading with this wallet still needs, in order. */
@@ -199,7 +207,8 @@ export interface AppOptions {
 export async function createApp(config: Config, sql: Sql, opts: AppOptions = {}): Promise<App> {
   setLogLevel(config.engine.logLevel);
   const jup = new JupiterClient(config.engine.jupiterApiUrl, config.engine.jupiterApiKey);
-  const portfolio = new Portfolio(sql, config.mode, config.wallet.paperStartingSol);
+  // Live: cash is the wallet's balance, read at the first reconcile. Until then the book has nothing to spend.
+  const portfolio = new Portfolio(sql, config.mode, config.mode === 'live' ? 0 : config.wallet.paperStartingSol);
   const controls = new Controls(sql);
   // Settings changed from the app are re-applied on top of env config before anything reads it.
   const overrides = new Overrides(sql, config);
@@ -278,7 +287,11 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
   const risk = new RiskManager(config.risk, controls, gated ? (strategy) => {
     const p = proofNow(strategy);
     return { ok: p.ok, reason: p.ok ? 'ok' : `${p.summary}. Keep paper trading, or set LIVE_REQUIRE_PAPER_PROOF=false at your own risk` };
-  } : undefined);
+  } : undefined, live
+    // Live: size entries to what the executor will accept (its per-trade cap, the wallet reserve it never spends).
+    ? { cashReserveSol: HARD_LIMITS.minReserveSol + 0.01, maxTradeSol: Math.min(config.live.maxTradeSol, HARD_LIMITS.maxTradeSol),
+      maxDailySpendSol: Math.min(config.live.maxDailySpendSol, HARD_LIMITS.maxDailySpendSol) }
+    : undefined);
   // A saved on/off choice from the app wins over GRADUATION_PLAY. The config object is shared, so settings apply at once.
   const gradSaved = kv.get<boolean>('graduation.enabled');
   if (gradSaved !== undefined) config.graduation.enabled = gradSaved;
@@ -505,10 +518,12 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
       return {
         address, source, canTrade: source === 'live', checkedAt: read?.at, balanceSol: b?.balanceSol, tokens,
         tokenAccounts: b?.tokenAccounts, emptyTokenAccounts: b?.emptyTokenAccounts, error: read?.error, tokensError: b?.tokensError, keyError,
+        qr: hasKey && address ? qrPath(address) : undefined,
+        reclaimable: b ? { accounts: b.closable.length, sol: +(b.closable.reduce((x, a) => x + a.lamports, 0) / LAMPORTS).toFixed(6) } : undefined,
         vault: vaultInfo,
         manage: {
           create: !why && !saved, import: !why && !saved, remove: !why && !!saved,
-          withdraw: hasKey && !locked && !keyError, why,
+          withdraw: hasKey && !locked && !keyError, reclaim: hasKey && !locked && !keyError && (b?.closable.length ?? 0) > 0, why,
         },
         appSettings: {
           rpcHost: opts.appSettings?.rpcInApp?.host, rpcPending: rpcSavedPending,
@@ -622,6 +637,17 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
         ? `Sent ${amount} SOL from the bot wallet to ${dest}.`
         : `Sending ${amount} SOL to ${dest} ${res.error ?? 'is not confirmed yet'} (transaction ${res.signature}).`);
       return { ...res, sol: amount, wallet: await app.wallet(true) };
+    },
+    async reclaimRent() {
+      const signer = await botSigner();
+      // Tokens the bot holds or is selling keep their accounts (an empty one may be about to be refilled).
+      const keep = new Set([...portfolio.positions.map((p) => p.mint)]);
+      const res = await reclaimRent(discovery.rpc, signer, { keep, maxTx: 2 });
+      const sol = +(res.lamports / LAMPORTS).toFixed(6);
+      if (res.closed === 0 && !res.error) throw new Error('no empty token accounts to close');
+      if (res.closed && config.mode === 'live') portfolio.setCash(portfolio.cashSol + sol);
+      log.warn(`closed ${res.closed} empty token account(s): ${sol} SOL of rent back`, { error: res.error });
+      return { ...res, sol, wallet: await app.wallet(true) };
     },
     async saveRpc(url: string | null) {
       if (url === null || url === '') { await vault.sealValue(RPC_SECRET, null); log.warn('private RPC removed'); return { answersTokenReads: false }; }

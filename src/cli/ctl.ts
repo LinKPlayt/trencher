@@ -15,7 +15,7 @@ const db = openDb(config.dbPath);
 const c = new Controls(db);
 const reason = rest.join(' ') || undefined;
 const account = () => {
-  const pf = new Portfolio(db, config.mode, config.wallet.paperStartingSol);
+  const pf = new Portfolio(db, config.mode, config.mode === 'live' ? 0 : config.wallet.paperStartingSol);
   return { pf, show: () => ({ mode: pf.mode, cashSol: pf.cashSol, basisSol: pf.basisSol, openPositions: pf.positions.length, since: pf.accountSince || null }) };
 };
 try {

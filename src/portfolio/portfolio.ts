@@ -206,7 +206,9 @@ export class Portfolio {
   get(mint: string) { return this.open_.find((p) => p.mint === mint); }
 
   open(i: OpenInput): Position {
-    if (i.costSol > this.cashSol + 1e-9) throw new Error(`insufficient ${this.mode} balance`);
+    // Live: the swap already happened on-chain (the executor checked the real wallet balance first), so it is always
+    // booked. Refusing here would leave tokens in the wallet that nothing tracks or sells. The next reconcile sets cash.
+    if (this.mode === 'paper' && i.costSol > this.cashSol + 1e-9) throw new Error('insufficient paper balance');
     if (this.holds(i.mint)) throw new Error(`already holding ${i.mint}`);
     const at = i.openedAt ?? Date.now();
     const state: PositionState = { tpFilled: 0, breakeven: false, ...i.state };

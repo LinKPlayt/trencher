@@ -752,18 +752,22 @@
     const x0 = xs[0], x1 = xs[xs.length - 1] === x0 ? x0 + 1 : xs[xs.length - 1];
     const X = (x) => ((x - x0) / (x1 - x0)) * W, Y = (y) => padT + (1 - (y - lo) / (hi - lo)) * (H - padT - padB);
     const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': 'Equity over time' });
-    // Recessive grid: 3 lines with labels.
+    // Recessive grid: 3 lines with labels. The labels go on top of the line (with a halo), so the end dot can't hide one.
+    const labels = [];
     for (let i = 0; i <= 2; i++) {
       const v = lo + ((hi - lo) * i) / 2, y = Y(v);
       svg.append(svgEl('line', { x1: 0, x2: W, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1 }));
-      const t = svgEl('text', { x: W, y: y - 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--ink-2)' }); t.textContent = fmt(v, 2); svg.append(t);
+      const t = svgEl('text', { x: W, y: y - 4, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--ink-2)', stroke: 'var(--surface)', 'stroke-width': 3, 'paint-order': 'stroke' });
+      t.textContent = fmt(v, 2); labels.push(t);
     }
     if (o.baseline != null) svg.append(svgEl('line', { x1: 0, x2: W, y1: Y(o.baseline), y2: Y(o.baseline), stroke: 'var(--ink-2)', 'stroke-width': 1, 'stroke-dasharray': '3 4' }));
     const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join(' ');
     svg.append(svgEl('path', { d: line + ' L' + W + ' ' + (H - padB) + ' L0 ' + (H - padB) + ' Z', fill: 'var(--series-fill)' }));
     svg.append(svgEl('path', { d: line, fill: 'none', stroke: 'var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     const last = pts[pts.length - 1];
-    svg.append(svgEl('circle', { cx: X(last.x), cy: Y(last.y), r: 4, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2 }));
+    // Inset from the right edge so the dot isn't cut in half.
+    svg.append(svgEl('circle', { cx: Math.min(X(last.x), W - 5), cy: Y(last.y), r: 4, fill: 'var(--series)', stroke: 'var(--surface)', 'stroke-width': 2 }));
+    svg.append(...labels);
     for (const [x, anchor] of [[x0, 'start'], [x1, 'end']]) {
       const t = svgEl('text', { x: X(x), y: H - 4, 'text-anchor': anchor, 'font-size': 11, fill: 'var(--ink-2)' });
       t.textContent = new Date(x).toLocaleString(undefined, x1 - x0 > 86400000 * 1.5 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
@@ -1524,6 +1528,11 @@
       if (w.tokens.length) parts.push(el('div', { class: 'list', style: 'margin-top: 6px' }, ...w.tokens.slice(0, 8).map((t) => el('div', { class: 'item' },
         el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol || short(t.mint), t.held ? el('span', { class: 'tag' }, 'BOT POSITION') : null), el('div', { class: 'sub num' }, short(t.mint))),
         el('div', { class: 'end num' }, t.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 2 }))))));
+      const rc = w.reclaimable;
+      if (bot && rc && rc.accounts > 0) parts.push(el('div', { class: 'item' },
+        el('div', { class: 'main' }, el('div', { class: 't' }, fmt(rc.sol, 4) + ' SOL locked as rent'),
+          el('div', { class: 'sub' }, rc.accounts + ' empty token account' + (rc.accounts === 1 ? '' : 's') + ' left by sells. Closing them returns the SOL.')),
+        el('div', { class: 'end' }, el('button', { class: 'btn', style: SMALL, disabled: !m.reclaim, onclick: reclaimFlow }, 'Get it back'))));
       const btns = [];
       if (bot) btns.push(el('button', { class: 'btn', onclick: depositFlow }, 'Deposit'), el('button', { class: 'btn', disabled: !m.withdraw, onclick: withdrawFlow }, 'Withdraw'));
       btns.push(el('button', { class: 'btn', onclick: () => loadWallet(true) }, 'Refresh'));
@@ -1692,11 +1701,20 @@
     draw();
   }
 
+  /** The deposit address as a QR code: dark modules on white in both themes, so any camera reads it. */
+  function qrSvg(qr, label) {
+    const svg = svgEl('svg', { viewBox: '0 0 ' + qr.size + ' ' + qr.size, role: 'img', 'aria-label': 'QR code of ' + label,
+      'shape-rendering': 'crispEdges', style: 'display: block; width: 200px; height: 200px; margin: 4px auto 12px; background: #fff; border-radius: 8px' });
+    svg.append(svgEl('path', { d: qr.d, fill: '#000' }));
+    return svg;
+  }
+
   function depositFlow() {
     const w = wallet, body = el('div');
     const close = openSheet(body);
     put(body, el('h3', null, 'Add SOL'),
       el('p', null, 'Send SOL on the Solana network to this address, from Phantom, Solflare or an exchange. Start small: only what you can afford to lose. It shows here within a minute (tap Refresh).'),
+      w.qr ? qrSvg(w.qr, w.address) : null,
       el('div', { class: 'secret num', style: 'font-size: 15px' }, w.address),
       el('div', { style: 'margin-top: 8px' }, copyBtn(w.address, 'Copy address')),
       el('button', { class: 'btn block', onclick: close }, 'Done'));
@@ -1733,6 +1751,18 @@
         el('button', { class: 'btn', type: 'button', style: SMALL, onclick: () => { max = true; amt.value = 'Max'; } }, 'Max')),
       el('button', { class: 'btn primary block', onclick: send }, 'Review'),
       el('button', { class: 'btn block', onclick: close }, 'Cancel'));
+  }
+
+  async function reclaimFlow(e) {
+    const rc = wallet.reclaimable, btn = e && e.target;
+    if (!rc || !await confirmSheet('Get ' + fmt(rc.sol, 4) + ' SOL back?', 'Closes ' + rc.accounts + ' empty token account' + (rc.accounts === 1 ? '' : 's')
+      + ' in the bot wallet. Their rent comes back as SOL; the network fee is 0.000005 SOL per 20 accounts. Tokens the bot holds keep theirs.', 'Close accounts')) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Closing…'; }
+    try {
+      const r = await post('/wallet', { action: 'reclaim' });
+      setWallet(r.wallet);
+      toast(r.closed ? fmt(r.sol, 4) + ' SOL back in the wallet' + (r.error ? ' (some accounts are left: ' + r.error + ')' : '') : 'Not done: ' + (r.error || 'nothing to close'));
+    } catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = 'Get it back'; } }
   }
 
   async function removeFlow() {

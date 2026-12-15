@@ -6,7 +6,7 @@ import { DiscoveryHub } from '../src/discovery/hub.js';
 import { Watchlist } from '../src/discovery/watchlist.js';
 import { Engine } from '../src/engine.js';
 import type { Executor } from '../src/execution/executor.js';
-import { HARD_LIMITS, LiveExecutor, sellSlippageLadder } from '../src/execution/live.js';
+import { HARD_LIMITS, LiveExecutor, OutcomeUnknown, sellSlippageLadder } from '../src/execution/live.js';
 import { History } from '../src/journal/history.js';
 import { DailyRecap } from '../src/journal/recap.js';
 import { Portfolio } from '../src/portfolio/portfolio.js';
@@ -16,6 +16,8 @@ import { secondOpinion } from '../src/safety/filters.js';
 import { openDb } from '../src/store/db.js';
 import { MomentumStrategy } from '../src/strategy/momentum.js';
 import { goodToken, safetyCfg } from './fixtures.js';
+import { Signer } from '../src/execution/signer.js';
+import { accountsFromPhrase } from '../src/wallet/keys.js';
 
 describe('GoPlus second opinion', () => {
   it('flags balance-mutable, closable and "can be switched on later" traps, and malicious authorities', () => {
@@ -77,6 +79,89 @@ describe('Live sells under a fast dump', () => {
     anyEx.execute = async () => { throw new Error('swap x not confirmed within 75s - outcome unknown, will reconcile'); };
     await expect(ex.sell('M', 1000n)).rejects.toThrow(/outcome unknown/);
     expect(quotes).toEqual([300]);
+  });
+
+  it('a timed-out sell that landed after all is booked on the next try, not sold again (or booked as a total loss)', async () => {
+    const quotes: number[] = [];
+    const jup = { quote: async (_i: string, _o: string, amount: bigint, bps: number) => { quotes.push(bps); return { inAmount: String(amount), outAmount: '1', routePlan: [] }; } };
+    let status: { err: unknown; confirmationStatus?: string } | null = { err: null, confirmationStatus: 'confirmed' };
+    const rpcCalls: string[] = [];
+    const rpc = { call: async (method: string) => {
+      rpcCalls.push(method);
+      if (method === 'getSignatureStatuses') return { value: [status] };
+      if (method === 'getTransaction') return { meta: { err: null, fee: 5000, preBalances: [1e9], postBalances: [1.04e9] } };
+      throw new Error(method);
+    } };
+    const ex = new LiveExecutor(jup as never, rpc as never, { address: 'ME' } as never,
+      { maxTradeSol: 0.05, maxDailySpendSol: 0.1, priorityFeeMaxLamports: 1, slippageBps: 300 }, () => 0);
+    const anyEx = ex as unknown as { tokenBalance: () => Promise<bigint>; execute: () => Promise<unknown> };
+    anyEx.tokenBalance = async () => 1000n;
+    anyEx.execute = async () => { throw new OutcomeUnknown('SIG1', 'swap SIG1 not confirmed within 75s - outcome unknown, will reconcile'); };
+    await expect(ex.sell('M', 1000n)).rejects.toThrow(/outcome unknown/);
+    // It landed: the retry returns that fill without quoting or sending anything.
+    quotes.length = 0;
+    const late = await ex.sell('M', 1000n);
+    expect(late).toMatchObject({ signature: 'SIG1', route: 'confirmed late' });
+    expect(late.solReceived).toBeCloseTo(0.04);
+    expect(quotes).toEqual([]);
+    // Once settled it is forgotten: the next sell is a normal one.
+    anyEx.execute = async () => ({ signature: 'SIG2', meta: { err: null, fee: 5000, preBalances: [1e9], postBalances: [1.02e9] } });
+    expect((await ex.sell('M', 1000n)).signature).toBe('SIG2');
+
+    // It never landed (expired, not found): sold normally.
+    anyEx.execute = async () => { throw new OutcomeUnknown('SIG3', 'outcome unknown'); };
+    await expect(ex.sell('N', 1000n)).rejects.toThrow(/outcome unknown/);
+    status = null;
+    anyEx.execute = async () => ({ signature: 'SIG4', meta: { err: null, fee: 5000, preBalances: [1e9], postBalances: [1.01e9] } });
+    expect((await ex.sell('N', 1000n)).signature).toBe('SIG4');
+    // Still in flight: refused rather than sold twice.
+    anyEx.execute = async () => { throw new OutcomeUnknown('SIG5', 'outcome unknown'); };
+    await expect(ex.sell('P', 1000n)).rejects.toThrow(/outcome unknown/);
+    status = { err: null, confirmationStatus: 'processed' };
+    await expect(ex.sell('P', 1000n)).rejects.toThrow(/still processing/);
+    // Landed, but its details can't be read yet: still remembered, so the next try books it instead of selling again.
+    status = { err: null, confirmationStatus: 'confirmed' };
+    const meta = ex as unknown as { fetchMeta: (s: string) => Promise<unknown> };
+    const realMeta = meta.fetchMeta.bind(ex);
+    meta.fetchMeta = async () => { throw new Error('confirmed transaction SIG5 not retrievable'); };
+    await expect(ex.sell('P', 1000n)).rejects.toThrow(/not retrievable/);
+    meta.fetchMeta = realMeta;
+    expect(await ex.sell('P', 1000n)).toMatchObject({ signature: 'SIG5', route: 'confirmed late' });
+  });
+});
+
+describe('Live reconcile', () => {
+  it('closes empty token accounts once a few pile up (held tokens keep theirs), and books cash', async () => {
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'live', 1);
+    pf.open({ mint: 'HELD', symbol: 'H', tokensRaw: 5n, costSol: 0.05 });
+    const empties = ['E1', 'E2', 'HELD'];
+    const sent: string[] = [];
+    const rpc = { call: async (method: string, params: unknown[]) => {
+      if (method === 'getBalance') return { value: 0.5e9 };
+      if (method === 'getTokenAccountsByOwner') {
+        const filter = params[1] as { mint?: string; programId?: string };
+        if (filter.mint) return { value: [{ account: { data: { parsed: { info: { tokenAmount: { amount: '5' } } } } } }] };
+        if (filter.programId !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') return { value: [] };
+        return { value: empties.map((m, i) => ({ pubkey: ['11111111111111111111111111111112', 'SysvarRent111111111111111111111111111111111', 'SysvarC1ock11111111111111111111111111111111', 'SysvarRecentB1ockHashes11111111111111111111'][i],
+          account: { lamports: 2_000_000, data: { parsed: { info: { mint: m, owner: 'BLeUXTx9thHGT7VJUtF9vHEmfMDgW1nnKZ9UVer2CoLX', state: 'initialized', tokenAmount: { amount: '0' } } } } } })) };
+      }
+      if (method === 'getLatestBlockhash') return { value: { blockhash: 'EPcM3RcpE9DnDxuJiFLHMf6jfxAW3QT5yCjwRDNeH8SV', lastValidBlockHeight: 1 } };
+      if (method === 'sendTransaction') { sent.push(params[0] as string); return 'sig'; }
+      if (method === 'getSignatureStatuses') return { value: [{ err: null, confirmationStatus: 'confirmed' }] };
+      throw new Error(method);
+    } };
+    const k = (await accountsFromPhrase('legal winner thank year wave sausage worth useful legal winner thank yellow'))[0]!;
+    const signer = await Signer.fromSecret(k.secretKey);
+    const ex = new LiveExecutor({} as never, rpc as never, signer, { maxTradeSol: 0.05, maxDailySpendSol: 0.1, priorityFeeMaxLamports: 1, slippageBps: 300 }, () => 0);
+    // Two closable (the held token's account stays): below the minimum of 3, nothing is sent.
+    await ex.reconcile(pf);
+    expect(sent).toHaveLength(0);
+    expect(pf.cashSol).toBeCloseTo(0.5);
+    empties.push('E3');
+    await ex.reconcile(pf);
+    expect(sent).toHaveLength(1);
+    expect(pf.cashSol).toBeCloseTo(0.506); // three accounts' rent back on top of the wallet balance
   });
 });
 

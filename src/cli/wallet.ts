@@ -4,6 +4,7 @@
  *   npm run wallet -- create              make a new bot wallet (12-word recovery phrase, shown once)
  *   npm run wallet -- import              use a wallet you have (recovery phrase or private key, typed hidden)
  *   npm run wallet -- withdraw <ADDR> <SOL|max>   send SOL from the bot wallet
+ *   npm run wallet -- reclaim             close empty token accounts: their rent (~0.002 SOL each) comes back
  *   npm run wallet -- watch <ADDR>        watch any wallet by its public address (read-only); --stop to stop
  * create and import save keys/bot.keypair.json (readable by you only), which the bot uses without any .env change.
  * Secrets are read without echo and never logged; the file is the only place they are written.
@@ -63,6 +64,7 @@ async function status() {
       console.log(`wallet:  ${w.address}  [${w.source ? src[w.source] : '?'}]`);
       console.log(`balance: ${w.balanceSol != null ? w.balanceSol.toFixed(4) + ' SOL' : w.error ?? 'not read'}`);
       if (w.tokensError) console.log(`tokens:  not readable on this RPC (${w.tokensError})`);
+      if (w.reclaimable?.accounts) console.log(`rent:    ${w.reclaimable.sol.toFixed(4)} SOL locked in ${w.reclaimable.accounts} empty token account(s): npm run wallet -- reclaim gets it back`);
       else for (const t of w.tokens.slice(0, 10)) console.log(`         ${(t.symbol ?? t.mint.slice(0, 8)).padEnd(12)} ${t.uiAmount}${t.held ? '  [bot position]' : ''}`);
     } else console.log('wallet:  none yet. npm run wallet -- create (new) or npm run wallet -- import (one you have)');
     if (w.keyError) console.log(`key:     ${w.keyError}`);
@@ -131,12 +133,25 @@ async function withdraw() {
   } finally { app.db.close(); }
 }
 
+async function reclaim() {
+  const app = await bootstrap();
+  try {
+    const w = await app.wallet(true);
+    if (!w.reclaimable?.accounts) { console.log(w.tokensError ? `Token accounts are not readable on this RPC (${w.tokensError}).` : 'No empty token accounts to close.'); return; }
+    console.log(`${w.address}: ${w.reclaimable.accounts} empty token account(s) hold ${w.reclaimable.sol.toFixed(6)} SOL of rent.`);
+    if ((await ask('Close them and get the SOL back? Type yes: ')).trim().toLowerCase() !== 'yes') { console.log('Nothing done.'); return; }
+    const r = await app.reclaimRent();
+    console.log(`Closed ${r.closed}: ${r.sol} SOL back.${r.error ? ` Stopped early: ${r.error} (transaction ${r.signatures.at(-1)}).` : ''}`);
+  } finally { app.db.close(); }
+}
+
 try {
   if (cmd === 'create') await create();
   else if (cmd === 'import') await importWallet();
   else if (cmd === 'withdraw') await withdraw();
+  else if (cmd === 'reclaim') await reclaim();
   else if (!cmd || cmd === 'status' || watchArg !== undefined) await status();
-  else throw new Error(`unknown command "${cmd}" (create | import | withdraw | watch)`);
+  else throw new Error(`unknown command "${cmd}" (create | import | withdraw | reclaim | watch)`);
 } catch (err) {
   console.error(String(err instanceof Error ? err.message : err));
   process.exitCode = 1;

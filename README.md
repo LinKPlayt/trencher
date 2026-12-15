@@ -29,7 +29,7 @@ npm run ctl -- status         # pause | resume | kill | reset
 npm run ctl -- balance 10     # paper: set the cash balance (open positions are kept)
 npm run ctl -- new-account    # paper: start again with PAPER_STARTING_SOL (or: new-account 8)
 npm run wallet                # the bot wallet's balance and what live trading still needs
-npm run wallet -- create      # make a bot wallet (12-word recovery phrase); or: import, withdraw <ADDR> <SOL|max>
+npm run wallet -- create      # make a bot wallet (12-word recovery phrase); or: import, withdraw <ADDR> <SOL|max>, reclaim
 npm test                      # offline unit tests
 ```
 

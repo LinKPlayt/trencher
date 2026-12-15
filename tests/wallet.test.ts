@@ -9,6 +9,8 @@ import { KeyValue } from '../src/store/sql.js';
 import { accountFromKey, accountsFromPhrase, accountsFromSecret, deriveEd25519 } from '../src/wallet/keys.js';
 import { saveModeChoice, withAppSettings } from '../src/wallet/appSettings.js';
 import { transferMessage } from '../src/wallet/transfer.js';
+import { closableAccounts, closeAccountsMessage } from '../src/wallet/rent.js';
+import { qrPath } from '../src/wallet/qr.js';
 import { VaultLocked, WalletVault } from '../src/wallet/vault.js';
 
 // A published test phrase; its addresses were checked against an independent implementation (ed25519-hd-key).
@@ -146,8 +148,11 @@ describe('the bot wallet in the app', () => {
     const vault = new WalletVault(sql, TOKEN);
     const k = (await accountsFromPhrase(PHRASE))[0]!;
     await vault.save(k.secretKey, { address: ADDR0, origin: 'key', createdAt: 1, backedUpAt: 1 });
-    const live = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', TRADING_MODE: 'live', LIVE_TRADING_ACK: LIVE_ACK_PHRASE }), sql, { vault, runtime: 'node' });
+    const live = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener', TRADING_MODE: 'live', LIVE_TRADING_ACK: LIVE_ACK_PHRASE, LIVE_REQUIRE_PAPER_PROOF: 'false' }), sql, { vault, runtime: 'node' });
     expect(live.live?.address).toBe(ADDR0);
+    // Nothing to spend until the first reconcile reads the wallet (not the paper starting balance).
+    expect(live.portfolio.cashSol).toBe(0);
+    expect(live.risk.canOpen(live.portfolio)).toMatchObject({ ok: false, reason: expect.stringMatching(/not enough cash/) });
     await expect(live.removeWallet(ADDR0)).rejects.toThrow(/switch to paper first/);
     live.engine.stop();
     // Locked (the server secret changed): live mode refuses to start rather than trade blind.
@@ -184,6 +189,70 @@ describe('withdraw', () => {
     const tx = parseTransaction(sent!);
     expect(tx.accountKeys.slice(0, 2)).toEqual([wallet.address, ADDR1]);
     expect(await verify(bs58.decode(wallet.address!), tx.message, sent!.subarray(1, 65))).toBe(true);
+    a.engine.stop();
+  });
+});
+
+describe('deposit QR code', () => {
+  it('encodes the address locally as one SVG path with a quiet border', () => {
+    const { size, d } = qrPath(ADDR0);
+    expect(size).toBe(37); // version 4 (33 modules) + 2 on each side; decoded back to ADDR0 with jsQR when written
+    expect(d.startsWith('M2 2h7v1h-7z')).toBe(true); // top-left finder pattern
+    expect(d).toMatch(/^(M\d+ \d+h\d+v1h-\d+z)+$/);
+  });
+});
+
+describe('rent back from empty token accounts', () => {
+  const TOKENKEG = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+  const acct = (owner: string, pubkey: string, amount: string, extra: Record<string, unknown> = {}) => ({
+    pubkey, account: { lamports: 2_039_280, data: { parsed: { info: { mint: `M${pubkey}`, owner, state: 'initialized', tokenAmount: { amount, decimals: 6, uiAmount: Number(amount) }, ...extra } } } },
+  });
+
+  it('closes only empty accounts the owner can close, in a message the token program accepts', () => {
+    const owner = ADDR0;
+    const list = [
+      acct(owner, ADDR1, '0'), acct(owner, ADDR_SHORT, '5'), acct(owner, ADDR_CLI, '0', { state: 'frozen' }),
+      acct(owner, 'So11111111111111111111111111111111111111112', '0', { closeAuthority: ADDR1 }),
+      acct(owner, 'SysvarRent111111111111111111111111111111111', '0', { extensions: [{ extension: 'transferFeeAmount', state: { withheldAmount: 7 } }] }),
+      acct(ADDR1, 'SysvarC1ock11111111111111111111111111111111', '0'),
+    ];
+    expect(closableAccounts(owner, TOKENKEG, list as never)).toEqual([{ address: ADDR1, program: TOKENKEG, mint: `M${ADDR1}`, lamports: 2_039_280 }]);
+    // Checked on mainnet by simulation: the token program reads it as CloseAccount (it refused a non-empty account).
+    const bh = bs58.decode(ADDR_CLI);
+    const msg = closeAccountsMessage(bs58.decode(owner), [{ address: ADDR1, program: TOKENKEG }, { address: ADDR_SHORT, program: TOKENKEG }], bh);
+    const keys = (i: number) => bs58.encode(msg.subarray(4 + 32 * i, 36 + 32 * i));
+    expect([...msg.subarray(0, 4)]).toEqual([1, 0, 1, 4]); // the owner signs; the program is the one read-only account
+    expect([keys(0), keys(1), keys(2), keys(3)]).toEqual([owner, ADDR1, ADDR_SHORT, TOKENKEG]);
+    expect([...msg.subarray(4 + 32 * 4 + 32)]).toEqual([2, 3, 3, 1, 0, 0, 1, 9, 3, 3, 2, 0, 0, 1, 9]);
+    expect(() => closeAccountsMessage(bs58.decode(owner), [], bh)).toThrow(/1 to 20/);
+    // A plain transfer compiles to the layout checked on mainnet before.
+    expect([...transferMessage(bs58.decode(owner), bs58.decode(ADDR1), 1n, bh).subarray(4 + 96 + 32)]).toEqual([1, 2, 2, 0, 1, 12, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('shows the rent the bot wallet can get back, and closes those accounts (held tokens keep theirs)', async () => {
+    const a = await paperApp();
+    const { wallet } = await a.createWallet();
+    const me = wallet.address!;
+    let sent: Uint8Array | undefined;
+    stubRpc(a, (m, p) => {
+      if (m === 'getBalance') return { value: 1e8 };
+      if (m === 'getTokenAccountsByOwner') {
+        return (p[1] as { programId: string }).programId === TOKENKEG ? { value: [acct(me, ADDR1, '0'), acct(me, ADDR_SHORT, '0'), acct(me, ADDR_CLI, '9')] } : { value: [] };
+      }
+      if (m === 'getLatestBlockhash') return { value: { blockhash: ADDR_CLI, lastValidBlockHeight: 1 } };
+      if (m === 'sendTransaction') { sent = Uint8Array.from(atob(p[0] as string), (c) => c.charCodeAt(0)); return 'sig'; }
+      if (m === 'getSignatureStatuses') return { value: [{ err: null, confirmationStatus: 'confirmed' }] };
+      return { value: [] };
+    });
+    const w = await a.wallet(true);
+    expect(w).toMatchObject({ emptyTokenAccounts: 2, reclaimable: { accounts: 2, sol: 0.004079 }, manage: { reclaim: true } });
+    // The bot holds the token of one empty account: that one stays open.
+    a.portfolio.open({ mint: `M${ADDR_SHORT}`, symbol: 'X', tokensRaw: 1n, costSol: 0.01 });
+    const r = await a.reclaimRent();
+    expect(r).toMatchObject({ closed: 1, sol: 0.002039, signatures: [expect.any(String)] });
+    const tx = parseTransaction(sent!);
+    expect(tx.accountKeys).toEqual([me, ADDR1, TOKENKEG]);
+    expect(await verify(bs58.decode(me), tx.message, sent!.subarray(1, 65))).toBe(true);
     a.engine.stop();
   });
 });

@@ -140,6 +140,27 @@ describe('RiskManager: entry gate and sizing', () => {
     const { pf, rm } = setup(0.04);
     expect(rm.canOpen(pf, NOW).ok).toBe(false);
   });
+
+  it('live: sizes to the per-trade cap and the wallet reserve, and closes entries at the daily spend cap', () => {
+    const db = openDb(':memory:');
+    const pf = new Portfolio(db, 'live', 0.075);
+    const live = (c: Partial<RiskConfig> = {}) => new RiskManager({ ...cfg, ...c }, new Controls(db), undefined,
+      { cashReserveSol: 0.03, maxTradeSol: 0.05, maxDailySpendSol: 0.12 });
+    // 0.075 SOL: after the 0.03 reserve, less than one 0.05 trade fits. Said up front, not refused by the executor later.
+    expect(live().canOpen(pf, NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/not enough cash/) });
+    pf.setCash(0.08);
+    expect(live().positionSize(pf, 1)).toBeCloseTo(0.05);
+    // A bigger base size doesn't raise the cash needed: the trade is cut to the cap anyway.
+    expect(live({ positionSizeSol: 0.3 }).positionSize(pf, 0)).toBeCloseTo(0.05);
+    // A buy is always booked, even if the book's cash is behind the chain (the executor checked the real balance).
+    pf.setCash(1);
+    pf.open({ mint: 'A', symbol: 'A', tokensRaw: 1n, costSol: 0.05, openedAt: NOW });
+    pf.open({ mint: 'B', symbol: 'B', tokensRaw: 1n, costSol: 0.05, openedAt: NOW });
+    expect(live({ maxOpenPositions: 5 }).canOpen(pf, NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/daily spend cap reached \(0\.100 of 0\.12/) });
+    expect(live({ maxOpenPositions: 5 }).canOpen(pf, NOW + 86_400_000).ok).toBe(true);
+    pf.setCash(0.001);
+    expect(() => pf.open({ mint: 'C', symbol: 'C', tokensRaw: 1n, costSol: 0.05, openedAt: NOW })).not.toThrow();
+  });
 });
 
 describe('RiskManager: exits', () => {

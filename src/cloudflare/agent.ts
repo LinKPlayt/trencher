@@ -389,6 +389,7 @@ export class TraderAgent {
           case 'reveal': return json(await app.revealWallet());
           case 'backed-up': return json(await app.confirmBackup());
           case 'remove': return json(await app.removeWallet(str(body.address) ?? ''));
+          case 'reclaim': return json(await app.reclaimRent());
           case 'withdraw': {
             const sol = body.sol === 'max' ? 'max' : Number(body.sol);
             return json(await app.withdraw(str(body.to) ?? '', sol));

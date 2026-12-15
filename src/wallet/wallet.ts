@@ -1,6 +1,7 @@
 import bs58 from 'bs58';
 import { LAMPORTS_PER_SOL, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from '../constants.js';
 import type { SolanaRpc } from '../data/rpc.js';
+import { closableAccounts, type ClosableAccount } from './rent.js';
 
 /**
  * Where the wallet shown in the app comes from:
@@ -28,6 +29,8 @@ export interface WalletBalances {
   /** All token accounts, empty ones included (each locks ~0.002 SOL of rent until closed). */
   tokenAccounts: number;
   emptyTokenAccounts: number;
+  /** Empty accounts the wallet can close to get their rent back (see wallet/rent.ts). */
+  closable: ClosableAccount[];
   /** Token accounts could not be read (the SOL balance still could). Live trading needs them for every sell. */
   tokensError?: string;
 }
@@ -53,9 +56,9 @@ export function looksLikeSecret(s: unknown): boolean {
   try { return bs58.decode(t).length === 64; } catch { return false; }
 }
 
-interface ParsedAccount {
-  account: { data: { parsed: { info: { mint: string; tokenAmount: { amount: string; decimals: number; uiAmount: number | null } } } } };
-}
+type ParsedAccount = Parameters<typeof closableAccounts>[2][number] & {
+  account: { data: { parsed: { info: { tokenAmount: { amount: string; decimals: number; uiAmount: number | null } } } } };
+};
 
 /**
  * SOL and token balances of an address: 3 RPC requests (balance, then token accounts under each token program).
@@ -92,6 +95,7 @@ export async function readBalances(rpc: SolanaRpc, address: string): Promise<Wal
     tokens: [...byMint.values()].sort((x, y) => y.uiAmount - x.uiAmount),
     tokenAccounts: all.length,
     emptyTokenAccounts: empty,
+    closable: [...closableAccounts(address, TOKEN_PROGRAM, classic.value), ...closableAccounts(address, TOKEN_2022_PROGRAM, t22.value)],
     tokensError: failed === undefined ? undefined : String(failed instanceof Error ? failed.message : failed).slice(0, 200),
   };
 }
