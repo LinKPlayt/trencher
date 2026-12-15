@@ -81,6 +81,9 @@ export class WalletVault {
   async save(secretKey: Uint8Array, meta: Omit<VaultMeta, 'hasPhrase'>, phrase?: string): Promise<VaultMeta> {
     if (!this.available) throw new Error('no server secret to protect a wallet with: set DASHBOARD_TOKEN (16+ characters) or WALLET_VAULT_KEY');
     const sealed = await seal(this.secret!, JSON.stringify({ k: bs58.encode(secretKey), p: phrase }), meta.address);
+    // Checked after the await, with no await before the write: of two saves sent at once (a double tap on Create),
+    // the second is refused rather than replacing a wallet whose phrase was already shown.
+    if (this.kv.get<Stored>(KEY)) throw new Error('a wallet is already saved in the app: remove it first');
     const stored: Stored = { ...meta, hasPhrase: !!phrase, sealed };
     this.kv.set(KEY, stored);
     const { sealed: _s, ...out } = stored;

@@ -94,6 +94,13 @@ describe('the bot wallet in the app', () => {
     expect(wallet.readiness.find((r) => r.id === 'key')).toMatchObject({ ok: false, detail: expect.stringMatching(/not backed up/) });
     await expect(a.removeWallet(wallet.address!)).rejects.toThrow(/back up its recovery phrase first/);
     await expect(a.createWallet()).rejects.toThrow(/already set up/);
+    // Two creates sent at once: one wins, the other is refused instead of replacing it.
+    const c = await paperApp();
+    const both = await Promise.allSettled([c.createWallet(), c.createWallet()]);
+    const won = both.filter((r) => r.status === 'fulfilled');
+    expect(won).toHaveLength(1);
+    expect(String((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/already/);
+    expect(c.vault.meta()!.address).toBe((won[0] as PromiseFulfilledResult<{ wallet: { address?: string } }>).value.wallet.address);
     await expect(a.watchWallet(ADDR1)).rejects.toThrow(/bot wallet is set up/);
     const shown = await a.revealWallet();
     expect(shown.phrase).toBe(phrase);
