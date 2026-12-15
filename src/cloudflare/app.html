@@ -660,10 +660,13 @@
       : 'The wallet balance is too low to buy (' + fmt(e.cash, 3) + ' SOL). Send SOL to the bot wallet to keep trading.']);
     else if (!e.gate.ok && /max open positions|exposure|max entries/.test(e.gate.reason)) b.push(['info', 'Fully invested for now (' + e.gate.reason + '). New buys resume when a position closes.']);
     else if (!e.gate.ok) b.push(['warn', 'New entries on hold: ' + friendlyTimes(e.gate.reason) + (d.mode === 'paper' && /daily loss limit/.test(e.gate.reason) ? '. It clears at 00:00 UTC, or when you reset the paper account (Settings › Paper account).' : '')]);
+    const wn = d.walletNotice;
+    if (wn && wn.locked) b.push(['bad', 'The bot wallet saved in the app can\'t be unlocked: the dashboard token changed since it was saved. See Settings › Wallet.']);
+    else if (wn && wn.unbacked) b.push(['warn', 'Back up your bot wallet: write down its recovery phrase before sending SOL to it (Settings › Wallet).']);
     if (e.regime && e.regime.state === 'risk-off') b.push(['warn', 'Market risk-off: entries paused until conditions improve.']);
     if (e.stuckTicks > 0) b.push(['info', 'The engine recovered from ' + e.stuckTicks + ' hung tick' + (e.stuckTicks > 1 ? 's' : '') + ' (a data source stopped answering).']);
-    if (d.rpc && d.rpc.calls > 20 && d.rpc.errors / d.rpc.calls > 0.3) b.push(['bad', 'The Solana RPC is refusing requests (' + (d.rpc.lastError || 'errors') + '). Rug checks that need it fail closed, so the bot cannot buy. Set a private RPC_URL secret (a free Helius key works).']);
-    else if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC_URL makes the rug checks faster and more complete.']);
+    if (d.rpc && d.rpc.calls > 20 && d.rpc.errors / d.rpc.calls > 0.3) b.push(['bad', 'The Solana RPC is refusing requests (' + (d.rpc.lastError || 'errors') + '). Rug checks that need it fail closed, so the bot cannot buy. Add a private RPC in Settings › Wallet (a free Helius key works).']);
+    else if (d.rpc && d.rpc.rateLimited > 20) b.push(['info', 'The Solana RPC is rate-limiting (' + d.rpc.rateLimited + 'x). A private RPC (Settings › Wallet) makes the rug checks faster and more complete.']);
     $('banners').replaceChildren(...b.map(([k, msg]) => el('div', { class: 'banner ' + k }, msg)));
     $('banners').hidden = b.length === 0;
 

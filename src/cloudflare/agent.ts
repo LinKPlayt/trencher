@@ -54,6 +54,8 @@ export class TraderAgent {
   private rebuilding?: Promise<void>;
   /** Why live mode chosen in the app last failed to start (it fell back to paper). */
   private liveError?: string;
+  /** The wallet saved in the app can't be opened with the current server secret (checked at each start). */
+  private vaultLocked = false;
 
   constructor(private ctx: DurableObjectState, private env: Env) {
     setWebSocketFactory(cfWebSocketFactory);
@@ -112,6 +114,7 @@ export class TraderAgent {
       log.error('live mode chosen in the app could not start; back in paper mode', { err: why });
       this.app.alerter.send('critical', `Live trading could not start, so the bot is back in paper mode: ${why}`);
     }
+    this.vaultLocked = !!vault.meta() && await vault.unlock().then(() => false, () => true);
   }
 
   /** Rebuilds the app after a mode or RPC change, once the tick in progress has finished. */
@@ -248,6 +251,8 @@ export class TraderAgent {
       // What was put in since the last reset: "since start" profit and the chart's baseline are measured against it.
       startingSol: app.config.mode === 'paper' ? app.portfolio.basisSol : null,
       account: app.account(),
+      // Home banners: the wallet saved in the app isn't backed up yet, or can't be opened.
+      walletNotice: ((m) => (m ? { unbacked: !m.backedUpAt, locked: this.vaultLocked } : undefined))(app.vault.meta()),
     };
   }
 

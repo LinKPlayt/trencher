@@ -29,6 +29,7 @@ npm run ctl -- status         # pause | resume | kill | reset
 npm run ctl -- balance 10     # paper: set the cash balance (open positions are kept)
 npm run ctl -- new-account    # paper: start again with PAPER_STARTING_SOL (or: new-account 8)
 npm run wallet                # the bot wallet's balance and what live trading still needs
+npm run wallet -- create      # make a bot wallet (12-word recovery phrase); or: import, withdraw <ADDR> <SOL|max>
 npm test                      # offline unit tests
 ```
 
@@ -56,7 +57,7 @@ The Worker serves a mobile-first web app you install to your Home Screen:
 2. Tap **Share → Add to Home Screen**, then open trencher from the new icon.
 3. In the **Settings** tab, tap **Enable notifications** (iOS 16.4 or later; it only works from the Home Screen app).
 
-What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and a self-learning decision maker, a free-plan usage meter, risk settings you can change from the phone, a **paper account** you can top up or reset, and a **wallet** card: the bot wallet's SOL and tokens (or any wallet you watch by its public address, read-only), with a checklist of what trading with a real wallet still needs. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
+What you get: an equity curve with 24H/7D/30D/ALL and touch scrubbing, live positions with sparklines and token logos, one-tap sells, trade and decision history, insights (go-live checklist, exits by reason, filter quality), the market regime, a **Scanned** list showing why each token was rejected, pause/kill controls, a switch between the scoring rules and a self-learning decision maker, a free-plan usage meter, risk settings you can change from the phone, a **paper account** you can top up or reset, and a **wallet**: create a bot wallet (with a 12-word recovery phrase that also opens it in Phantom or Solflare) or import one you have (recovery phrase or private key), see its SOL and tokens, deposit, withdraw, back it up, add a private RPC, and switch to live trading once a checklist says everything is ready. Keys are stored encrypted on your server. Notifications are native Web Push (encrypted, with keys generated on first use, so there is nothing to configure) for buys, sells, rug exits and safety events, plus an optional daily recap at a time you choose. The Home Screen icon shows a badge for unread alerts, and the app opens instantly with the last data it saw, even with no signal.
 
 ## How it works
 

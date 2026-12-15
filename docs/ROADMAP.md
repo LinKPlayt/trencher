@@ -177,8 +177,18 @@ Each phase must work, be tested, and run in paper mode before the next one start
 - [x] "To trade with a real wallet" checklist (key, funded, RPC, runner, paper record, acknowledgement, mode) with the fix for each, in the app and `npm run wallet`
 - [x] RPC: an endpoint that refuses one request type without an API key (PublicNode and token-account reads) is no longer benched for 30 minutes; only that request moves to the next endpoint
 
+## Phase 26: Wallets in the app
+- [x] Create a bot wallet in the app or with `npm run wallet -- create`: a 12-word recovery phrase (BIP39), account 1 of the path Phantom and Solflare use, so the phrase opens it there too
+- [x] Import a wallet you have: recovery phrase (12 to 24 words, optional passphrase; checksum and spelling checked without repeating the words) or private key (base58 or byte list). Accounts found at eight derivation paths, with balances; the one in use is pre-selected. A pasted address is refused (32 bytes would make a "key" anyone can derive)
+- [x] Encrypted at rest: AES-256-GCM, key from HKDF over `WALLET_VAULT_KEY` or `DASHBOARD_TOKEN`, address authenticated with the ciphertext. An imported phrase is never stored
+- [x] Back up (phrase and private key, with an alert), deposit, withdraw (System Program transfer built and signed locally; checked against mainnet by simulation), remove
+- [x] Private RPC saved in the app (tested, encrypted, host only shown); go live and back to paper from the app, behind the checklist and a typed confirmation. The trader rebuilds after the running tick; if live can't start it stays in paper and says why. A new `TRADING_MODE` deploy puts the config back in charge
+- [x] Home banners for a wallet not backed up yet or locked by a token change
+- [x] Node: `npm run wallet -- create | import | withdraw | watch`; `keys/bot.keypair.json` used without editing `.env`
+
 ## Next
 - Live trading on Workers Free is not possible (a swap needs more requests than a run allows): the Node runner or Workers Paid
+- A QR code for deposits; SPL token withdrawals (SOL only for now)
 - More launchpads and AMMs: letsbonk, Meteora DBC, Raydium LaunchLab, raw Raydium and Meteora pool creation
 - A multi-hop funding graph, marking funders seen behind rugs as known-bad
 - Jito bundles with tips for sends, and dynamic priority fees from recent fee levels

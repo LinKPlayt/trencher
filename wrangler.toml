@@ -23,8 +23,10 @@ enabled = true
 # Non-secret settings. Secrets (never put them here) are set with `wrangler secret put`:
 #   DASHBOARD_TOKEN    required, 16+ random chars: protects the API and controls
 #   RPC_URL            recommended: a private RPC (the URL usually contains an API key)
-#   WALLET_SECRET_KEY  the bot wallet (base58 or JSON array); needed for live, shows the wallet in paper mode
-#   LIVE_TRADING_ACK   only for TRADING_MODE=live
+#   WALLET_SECRET_KEY  optional: the bot wallet (base58 or JSON array). Easier: create or import it in the app
+#   WALLET_VAULT_KEY   optional: seals wallets saved in the app (default: DASHBOARD_TOKEN). Set it to the old
+#                      token before changing DASHBOARD_TOKEN, or the saved wallet is locked
+#   LIVE_TRADING_ACK   only for TRADING_MODE=live (going live from the app asks for it there instead)
 #   SEND_RPC_URL       optional: separate (staked / Jito) RPC for sending transactions
 #   JUPITER_API_KEY    optional: Jupiter API key (higher rate limits)
 #   ALERT_WEBHOOK_URL  optional: Discord or Slack incoming webhook for trade/kill alerts
