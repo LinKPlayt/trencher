@@ -169,7 +169,7 @@ describe('wallet', () => {
     expect(a.live).toBeUndefined(); // nothing can be signed in paper mode
     const by = Object.fromEntries(w.readiness.map((r) => [r.id, r.ok]));
     expect(by).toMatchObject({ key: true, funded: true, rpc: true, runner: false, mode: false });
-    await expect(a.watchWallet(s.address)).rejects.toThrow(/key is configured/);
+    await expect(a.watchWallet(s.address)).rejects.toThrow(/bot wallet is set up/);
     const bad = await createApp(loadConfig({ DISCOVERY_SOURCES: 'dexscreener' }), openDb(':memory:'), { secretKey: 'nonsense' });
     const wb = await bad.wallet();
     expect(wb.keyError).toMatch(/could not be read/);

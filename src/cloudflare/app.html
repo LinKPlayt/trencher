@@ -259,6 +259,18 @@
   .search input { flex: 1; min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 0 12px; font-size: 16px; }
   .search .btn { min-height: 44px; }
 
+  /* Wallet */
+  .field { display: block; width: 100%; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 0 12px; font-size: 16px; margin-top: 8px; }
+  .phrase { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 12px; counter-reset: w; }
+  .phrase span { background: var(--surface-2); border-radius: 8px; padding: 8px 6px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .phrase span::before { counter-increment: w; content: counter(w) ". "; color: var(--ink-2); font-weight: 400; font-size: 12px; }
+  .secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 10px; }
+  .acct { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 0.5px solid var(--line); }
+  .acct input { width: 20px; height: 20px; flex-shrink: 0; }
+  .acct .end { white-space: nowrap; }
+  .tick { display: flex; gap: 10px; align-items: center; font-size: 15px; margin: 12px 0 4px; }
+  .tick input { width: 20px; height: 20px; flex-shrink: 0; }
+
   /* Pull to refresh */
   .ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--ink-2); font-size: 13px; transition: height 0.2s; }
 
@@ -1451,29 +1463,54 @@
   });
 
   // ---------- wallet ----------
+  // Secrets (recovery phrases, private keys) only ever live in a sheet's local variables and inputs: never in `data`,
+  // localStorage or the offline cache, and inputs are cleared when a flow ends.
   let wallet = null, walletAt = 0;
+  const SMALL = 'min-height: 32px; padding: 0 12px; font-size: 13px';
+  const copyBtn = (text, label) => el('button', { class: 'btn', type: 'button', style: SMALL, onclick: async (e) => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { toast('Copy failed'); } } }, label || 'Copy');
+  const setWallet = (w) => { if (w && w.readiness) { wallet = w; walletAt = Date.now(); } renderWallet(); };
+  const secretInput = (placeholder) => el('input', { class: 'field', type: 'password', placeholder, 'aria-label': placeholder, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+  const note = (text, cls) => el('div', { class: 'muted ' + (cls || ''), style: 'font-size: 13px; margin-top: 6px' }, text);
+  /** replaceChildren, minus the empty parts (it would print null as text). */
+  const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+  const isBot = (w) => w.source === 'live' || w.source === 'key' || w.source === 'vault';
+  const limitsText = (w) => w.limits ? 'at most ' + w.limits.maxTradeSol + ' SOL a trade and ' + w.limits.maxDailySpendSol + ' SOL of buys a day, with ' + w.limits.reserveSol + ' SOL always kept for fees' : 'its hard limits';
   async function loadWallet(force) {
     if (!force && wallet && Date.now() - walletAt < 30000) { renderWallet(); return; }
     try { wallet = await api('/wallet' + (force ? '?refresh=1' : '')); walletAt = Date.now(); }
-    catch (e) { wallet = { error: e.message, readiness: [], tokens: [] }; }
+    catch (e) { wallet = { error: e.message, readiness: [], tokens: [], manage: {} }; }
     renderWallet();
+  }
+  function sourceText(w) {
+    const v = w.vault || {};
+    if (w.source === 'live') return 'The bot trades from this wallet.';
+    if (w.source === 'key') return 'Bot wallet set on the server. Paper mode: nothing is signed or sent until you go live.';
+    if (w.source === 'vault') return (v.origin === 'created' ? 'Bot wallet made in this app' : 'Bot wallet imported from ' + (v.origin === 'phrase' ? 'a recovery phrase (' + v.path + ')' : 'a private key'))
+      + '. Its key is stored encrypted on your server. Paper mode: the bot trades play money until you go live.';
+    if (w.source === 'app') return 'Watching (read-only). The bot can\'t sign or send anything from it.';
+    if (w.source === 'env') return 'Watching (read-only, WALLET_PUBLIC_KEY).';
+    return '';
   }
   function renderWallet() {
     const w = wallet;
     if (!w) return;
     const parts = [];
-    const sourceText = { live: 'The bot trades from this wallet.', key: 'Bot wallet key loaded. Paper mode: nothing is signed or sent.', env: 'Watching (read-only, WALLET_PUBLIC_KEY).', app: 'Watching (read-only). The bot cannot sign or send anything from it.' };
-    $('walletState').textContent = w.source === 'live' ? 'trading' : w.source === 'key' ? 'key loaded' : w.address ? 'watching' : 'not connected';
-    $('walletState').className = 'right ' + (w.source === 'live' ? 'good' : '');
+    const bot = isBot(w), live = w.source === 'live', v = w.vault, m = w.manage || {};
+    $('walletState').textContent = live ? 'trading live' : bot ? 'bot wallet' : w.address ? 'watching' : 'no wallet';
+    $('walletState').className = 'right ' + (live ? 'good' : '');
+    const banner = (kind, ...kids) => el('div', { class: 'banner ' + kind, style: 'margin-bottom: 10px; flex-direction: column; align-items: stretch' }, ...kids);
+    if (v && v.locked) parts.push(banner('bad', v.locked));
+    if (w.keyError) parts.push(banner('bad', w.keyError));
+    if (w.source === 'vault' && v && !v.backedUpAt && !v.locked) parts.push(banner('warn',
+      el('div', null, el('b', null, 'Back up this wallet. '), 'Its 12-word recovery phrase is the only way to get the money back if this server or its token is lost.'),
+      el('button', { class: 'btn primary block', onclick: revealFlow }, 'Show recovery phrase')));
     if (w.address) {
       const addr = w.address;
-      parts.push(el('div', { class: 'item' },
-        el('div', { class: 'main' }, el('div', { class: 't num' }, short(addr))),
-        el('div', { class: 'end' }, el('button', { class: 'btn', style: 'min-height: 32px; padding: 0 12px; font-size: 13px', onclick: async (e) => { try { await navigator.clipboard.writeText(addr); e.target.textContent = 'Copied'; } catch { toast('Copy failed'); } } }, 'Copy'))));
-      parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 6px' }, sourceText[w.source] || ''));
-      if (w.error) parts.push(el('div', { class: 'sub bad', style: 'font-size: 13px; margin-top: 6px' }, 'Could not read the wallet: ' + w.error));
-      else if (w.tokensError) parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 6px' }, /403|API key|refuse|blocked/i.test(w.tokensError)
-        ? 'Token balances need a private RPC: the free public ones refuse that request (see the checklist below).'
+      parts.push(el('div', { class: 'item' }, el('div', { class: 'main' }, el('div', { class: 't num' }, short(addr))), el('div', { class: 'end' }, copyBtn(addr))));
+      parts.push(note(sourceText(w)));
+      if (w.error) parts.push(note('Could not read the wallet: ' + w.error, 'bad'));
+      else if (w.tokensError) parts.push(note(/403|API key|refuse|blocked/i.test(w.tokensError)
+        ? 'Token balances need a private RPC: the free public ones refuse that request (see Private RPC below).'
         : 'Token balances unavailable: ' + w.tokensError));
       const sol = data && data.engine && data.engine.solUsd;
       parts.push(el('div', { class: 'facts' },
@@ -1484,23 +1521,59 @@
       if (w.tokens.length) parts.push(el('div', { class: 'list', style: 'margin-top: 6px' }, ...w.tokens.slice(0, 8).map((t) => el('div', { class: 'item' },
         el('div', { class: 'main' }, el('div', { class: 't' }, t.symbol || short(t.mint), t.held ? el('span', { class: 'tag' }, 'BOT POSITION') : null), el('div', { class: 'sub num' }, short(t.mint))),
         el('div', { class: 'end num' }, t.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 2 }))))));
-      const btns = [el('button', { class: 'btn', onclick: () => loadWallet(true) }, 'Refresh')];
+      const btns = [];
+      if (bot) btns.push(el('button', { class: 'btn', onclick: depositFlow }, 'Deposit'), el('button', { class: 'btn', disabled: !m.withdraw, onclick: withdrawFlow }, 'Withdraw'));
+      btns.push(el('button', { class: 'btn', onclick: () => loadWallet(true) }, 'Refresh'));
+      if (w.source === 'vault') btns.push(el('button', { class: 'btn', onclick: revealFlow }, 'Back up'));
       if (data && data.account && data.account.editable && isNum(w.balanceSol)) btns.push(el('button', { class: 'btn', onclick: async () => {
         if (await confirmSheet('Use this balance for paper trading?', 'Sets the paper balance to ' + fmt(w.balanceSol, 4) + ' SOL, the amount in this wallet, so practice runs at your real size. Nothing is moved.', 'Set paper balance')) setBalance(+w.balanceSol.toFixed(4));
       } }, 'Use as paper balance'));
-      if (w.source === 'app') btns.push(el('button', { class: 'btn', onclick: async () => { try { wallet = await post('/wallet', { address: null }); walletAt = Date.now(); renderWallet(); toast('Stopped watching'); } catch (e) { toast(e.message); } } }, 'Stop watching'));
+      if (w.source === 'app') btns.push(el('button', { class: 'btn', onclick: async () => { try { setWallet(await post('/wallet', { address: null })); toast('Stopped watching'); } catch (e) { toast(e.message); } } }, 'Stop watching'));
       parts.push(el('div', { class: 'grid2', style: 'margin-top: 10px' }, ...btns));
-    } else {
-      if (w.error) parts.push(el('div', { class: 'sub bad', style: 'font-size: 13px' }, w.error));
-      const input = el('input', { placeholder: 'Wallet address (public)', 'aria-label': 'Wallet public address', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
-      const form = el('form', { class: 'search', autocomplete: 'off', onsubmit: async (e) => {
-        e.preventDefault();
-        const v = input.value.trim();
-        if (!v) return;
-        input.value = ''; // never keep what was pasted around (in case it was a private key)
-        try { wallet = await post('/wallet', { address: v }); walletAt = Date.now(); renderWallet(); toast('Watching ' + short(wallet.address)); } catch (err) { toast(err.message); }
-      } }, input, el('button', { class: 'btn', type: 'submit' }, 'Watch'));
-      parts.push(el('div', { class: 'muted', style: 'font-size: 14px; margin-bottom: 10px' }, 'See a wallet\'s SOL and tokens here, read-only. Paste its public address. Never paste a private key or recovery phrase into any app.'), form);
+      if (m.remove) parts.push(el('button', { class: 'btn block danger', style: 'margin-top: 10px', onclick: removeFlow }, 'Remove wallet'));
+    }
+    if (!bot && w.readiness) {
+      parts.push(el('h3', { class: 'setgroup', style: 'margin-top: ' + (w.address ? '16px' : '0') }, 'Bot wallet'));
+      parts.push(note('Connect a wallet the bot can trade from later. Paper trading carries on meanwhile; nothing real is traded until you go live.'));
+      parts.push(el('div', { class: 'grid2', style: 'margin-top: 10px' },
+        el('button', { class: 'btn primary', disabled: !m.create, onclick: createFlow }, 'Create wallet'),
+        el('button', { class: 'btn', disabled: !m.import, onclick: importFlow }, 'Import wallet')));
+      if (m.why) parts.push(note(m.why, 'warn'));
+      if (!w.address) {
+        const input = el('input', { placeholder: 'Wallet address (public)', 'aria-label': 'Wallet public address', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
+        parts.push(el('details', { style: 'margin-top: 12px' }, el('summary', { class: 'muted', style: 'font-size: 14px' }, 'Or just watch a wallet (read-only)'),
+          el('form', { class: 'search', style: 'margin-top: 8px', autocomplete: 'off', onsubmit: async (e) => {
+            e.preventDefault();
+            const val = input.value.trim();
+            if (!val) return;
+            input.value = ''; // never keep what was pasted around (in case it was a private key)
+            try { setWallet(await post('/wallet', { address: val })); toast('Watching ' + short(wallet.address)); } catch (err) { toast(err.message); }
+          } }, input, el('button', { class: 'btn', type: 'submit' }, 'Watch'))));
+      }
+    }
+    if (w.runtime === 'cloudflare' && w.appSettings) {
+      const st = w.appSettings;
+      const rpcIn = secretInput('https://… from your RPC provider');
+      rpcIn.style.marginTop = '0';
+      parts.push(el('h3', { class: 'setgroup', style: 'margin-top: 16px' }, 'Private RPC'),
+        note(st.rpcHost ? 'Using ' + st.rpcHost + ' first; the free public RPCs stay as backups. Only its host is ever shown.'
+          : 'Using the free public RPCs. Live trading needs a private one: a free account at an RPC provider (Helius, QuickNode, Alchemy…) gives you a URL with a key. It is stored encrypted.'),
+        el('form', { class: 'search', style: 'margin-top: 8px', autocomplete: 'off', onsubmit: async (e) => {
+          e.preventDefault();
+          const url = rpcIn.value.trim();
+          if (!url) return;
+          const b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'Testing…';
+          try {
+            const r = await post('/wallet', { action: 'rpc', url });
+            rpcIn.value = '';
+            if (r.wallet) setWallet(r.wallet);
+            toast(r.answersTokenReads ? 'Saved: ' + r.host + ' reads token balances' : 'Saved ' + r.host + ', but it refused a token-balance read, which live sells need');
+          } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Save'; }
+        } }, rpcIn, el('button', { class: 'btn', type: 'submit' }, 'Save')),
+        st.rpcHost ? el('button', { class: 'btn block', onclick: async () => {
+          if (!await confirmSheet('Remove the private RPC?', 'The bot goes back to the free public RPCs, which refuse the token-balance reads live sells need.', 'Remove', true)) return;
+          try { const r = await post('/wallet', { action: 'rpc', url: null }); if (r.wallet) setWallet(r.wallet); toast('Private RPC removed'); } catch (err) { toast(err.message); }
+        } }, 'Remove private RPC') : null);
     }
     if (w.readiness && w.readiness.length) {
       const done = w.readiness.filter((r) => r.ok).length;
@@ -1508,9 +1581,184 @@
       parts.push(el('div', null, ...w.readiness.map((r) => el('div', { class: 'check' },
         el('div', { class: 'ic ' + (r.ok ? 'ok' : 'no'), 'aria-label': r.ok ? 'done' : 'not yet' }, r.ok ? '✓' : '·'),
         el('div', { style: 'min-width: 0; overflow-wrap: anywhere' }, el('div', { class: 't' }, r.label), el('div', { class: 'd' }, r.detail), !r.ok && r.fix ? el('div', { class: 'd', style: 'color: var(--ink)' }, r.fix) : null)))));
-      if (w.limits) parts.push(el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 8px' }, 'Live limits: at most ' + w.limits.maxTradeSol + ' SOL a trade and ' + w.limits.maxDailySpendSol + ' SOL of buys a day; ' + w.limits.reserveSol + ' SOL always stays in the wallet for fees. The wallet key is only ever set as a secret on the server, never in this app.'));
+      if (w.runtime === 'cloudflare') {
+        if (live) parts.push(el('button', { class: 'btn block', style: 'margin-top: 10px', onclick: backToPaper }, 'Back to paper trading'));
+        else if (bot) {
+          const left = w.readiness.filter((r) => !r.ok && r.id !== 'ack' && r.id !== 'mode').length;
+          parts.push(el('button', { class: 'btn block ' + (left ? '' : 'danger'), style: 'margin-top: 10px', disabled: !!left, onclick: goLiveFlow }, left ? 'Go live (' + left + ' step' + (left === 1 ? '' : 's') + ' left)' : 'Go live'));
+        }
+      }
+      if (w.limits) parts.push(note('Live limits: ' + limitsText(w) + '. Wallets made or imported here are stored encrypted on your server; you get an alert whenever a key is shown or SOL is sent.'));
     }
-    $('walletBody').replaceChildren(...parts);
+    put($('walletBody'), ...parts);
+  }
+
+  function createFlow() {
+    const body = el('div');
+    const close = openSheet(body);
+    const go = async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Creating…';
+      try { const r = await post('/wallet', { action: 'create' }); setWallet(r.wallet); backupView(body, close, { phrase: r.phrase, address: r.wallet.address }); }
+      catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Create wallet'; }
+    };
+    put(body, el('h3', null, 'Create a bot wallet'),
+      el('p', null, 'A new Solana wallet that only the bot uses. You get 12 words, its recovery phrase: write them down on paper. They are the only way to get the money back if this server or its token is ever lost, and they open the wallet in Phantom or Solflare too.'),
+      el('button', { class: 'btn primary block', onclick: go }, 'Create wallet'),
+      el('button', { class: 'btn block', onclick: close }, 'Cancel'));
+  }
+
+  // The recovery phrase (and on request the private key), then a confirmation that it was written down.
+  function backupView(body, close, s) {
+    let keyShown = false;
+    const ok = el('input', { type: 'checkbox' });
+    const done = el('button', { class: 'btn primary block', disabled: true, onclick: async () => {
+      try { setWallet(await post('/wallet', { action: 'backed-up' })); s.phrase = s.privateKey = null; close(); toast('Backup confirmed'); } catch (e) { toast(e.message); }
+    } }, 'Done');
+    ok.addEventListener('change', () => { done.disabled = !ok.checked; });
+    const later = () => { s.phrase = s.privateKey = null; close(); };
+    const draw = () => put(body, 
+      el('h3', null, s.phrase ? 'Recovery phrase' : 'Private key'),
+      el('p', null, s.phrase
+        ? 'Write these 12 words on paper, in order, and keep it somewhere safe. They restore this wallet in Phantom or Solflare (Import, recovery phrase). Anyone who has them can take the money in it: never type them into a website, and don\'t keep a photo or a note on your phone.'
+        : 'This wallet was imported from its private key. Keep it in a password manager: with it, Phantom or Solflare can open the wallet (Import, private key). Anyone who has it can take the money in it.'),
+      s.phrase ? el('div', { class: 'phrase' }, ...s.phrase.split(' ').map((word) => el('span', null, word))) : null,
+      s.privateKey && keyShown ? el('div', null, el('div', { class: 'secret' }, s.privateKey), el('div', { style: 'margin-top: 6px' }, copyBtn(s.privateKey, 'Copy private key'))) : null,
+      s.privateKey && !keyShown ? el('button', { class: 'btn block', onclick: () => { keyShown = true; draw(); } }, s.phrase ? 'Also show the private key' : 'Show private key') : null,
+      el('div', { class: 'muted num', style: 'font-size: 13px; margin-top: 10px; overflow-wrap: anywhere' }, 'Wallet ' + s.address),
+      el('label', { class: 'tick' }, ok, el('span', null, s.phrase ? 'I wrote the 12 words down' : 'I saved the private key')),
+      done,
+      el('button', { class: 'btn block', onclick: later }, 'Later'));
+    draw();
+  }
+
+  async function revealFlow() {
+    if (!await confirmSheet('Show the recovery phrase?', 'Anyone who sees it can take everything in this wallet. Make sure nobody is looking and you aren\'t sharing your screen. You\'ll get an alert that it was shown.', 'Show it')) return;
+    try {
+      const s = await post('/wallet', { action: 'reveal' });
+      const body = el('div');
+      backupView(body, openSheet(body), s);
+    } catch (e) { toast(e.message); }
+  }
+
+  function importFlow() {
+    const body = el('div');
+    const close = openSheet(body);
+    const secret = secretInput('Recovery phrase or private key');
+    const pass = secretInput('Passphrase');
+    let preview = null, pick = null, showAll = false;
+    const showBtn = el('button', { class: 'btn', type: 'button', style: SMALL + '; margin-top: 8px', onclick: () => {
+      secret.type = secret.type === 'password' ? 'text' : 'password'; showBtn.textContent = secret.type === 'password' ? 'Show' : 'Hide';
+    } }, 'Show');
+    const wipe = () => { secret.value = ''; pass.value = ''; preview = null; };
+    const quit = () => { wipe(); close(); };
+    const find = async (e) => {
+      if (!secret.value.trim()) { toast('Paste the recovery phrase or private key'); return; }
+      e.target.disabled = true; e.target.textContent = 'Checking…';
+      try { preview = await post('/wallet', { action: 'preview', secret: secret.value, passphrase: pass.value || undefined }); pick = preview.suggested; draw(); }
+      catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Continue'; }
+    };
+    const save = async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Saving…';
+      try { const w = await post('/wallet', { action: 'import', secret: secret.value, account: pick, passphrase: pass.value || undefined }); wipe(); setWallet(w); close(); toast('Wallet imported'); }
+      catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Use this wallet'; }
+    };
+    const draw = () => {
+      if (!preview) {
+        put(body, el('h3', null, 'Import a wallet'),
+          el('p', null, 'Use a wallet you already have: paste its 12 or 24-word recovery phrase, or its private key (Phantom: Settings › Manage accounts › Show private key). Safest is a wallet only for the bot, because the bot can spend what is in it: ' + limitsText(wallet) + '. The key is stored encrypted on your server; a recovery phrase itself is not kept.'),
+          el('div', { style: 'display: flex; gap: 8px; align-items: center' }, secret, showBtn),
+          el('details', { style: 'margin-top: 10px' }, el('summary', { class: 'muted', style: 'font-size: 14px' }, 'The wallet has a passphrase (25th word)'), pass),
+          el('button', { class: 'btn primary block', onclick: find }, 'Continue'),
+          el('button', { class: 'btn block', onclick: quit }, 'Cancel'));
+        return;
+      }
+      const inUse = preview.accounts.filter((a) => a.used || a.id === preview.suggested);
+      const accts = preview.kind === 'key' || showAll ? preview.accounts : inUse;
+      put(body, el('h3', null, preview.kind === 'key' ? 'Is this your wallet?' : 'Choose the account'),
+        el('p', null, preview.kind === 'key' ? 'Check the address matches the wallet you meant.'
+          : 'Wallet apps keep accounts at different places in a phrase. ' + (inUse.some((a) => a.used) ? 'These are the ones that have been used.' : 'None has been used yet, so the usual first account is picked.')),
+        el('div', null, ...accts.map((a) => el('label', { class: 'acct' },
+          el('input', { type: 'radio', name: 'acct', checked: a.id === pick, onchange: () => { pick = a.id; } }),
+          el('div', { class: 'main', style: 'min-width: 0' }, el('div', { class: 't num' }, short(a.address)), el('div', { class: 'sub' }, a.label)),
+          el('div', { class: 'end num' }, isNum(a.balanceSol) ? fmt(a.balanceSol, 4) + ' SOL' : '')))),
+        preview.kind === 'phrase' && !showAll && accts.length < preview.accounts.length
+          ? el('button', { class: 'btn block', onclick: () => { showAll = true; draw(); } }, 'Show ' + (preview.accounts.length - accts.length) + ' more places') : null,
+        el('button', { class: 'btn primary block', onclick: save }, 'Use this wallet'),
+        el('button', { class: 'btn block', onclick: () => { preview = null; showAll = false; draw(); } }, 'Back'));
+    };
+    draw();
+  }
+
+  function depositFlow() {
+    const w = wallet, body = el('div');
+    const close = openSheet(body);
+    put(body, el('h3', null, 'Add SOL'),
+      el('p', null, 'Send SOL on the Solana network to this address, from Phantom, Solflare or an exchange. Start small: only what you can afford to lose. It shows here within a minute (tap Refresh).'),
+      el('div', { class: 'secret num', style: 'font-size: 15px' }, w.address),
+      el('div', { style: 'margin-top: 8px' }, copyBtn(w.address, 'Copy address')),
+      el('button', { class: 'btn block', onclick: close }, 'Done'));
+  }
+
+  function withdrawFlow() {
+    const w = wallet, body = el('div');
+    const close = openSheet(body);
+    const to = el('input', { class: 'field', placeholder: 'Send to (Solana address)', 'aria-label': 'Address to send to', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const amt = el('input', { class: 'field', inputmode: 'decimal', placeholder: 'Amount in SOL', 'aria-label': 'Amount in SOL', autocomplete: 'off', style: 'margin-top: 0' });
+    let max = false;
+    amt.addEventListener('input', () => { max = false; });
+    const send = async (e) => {
+      const dest = to.value.trim(), sol = max ? 'max' : parseSol(amt.value);
+      if (!dest) { toast('Paste the address to send to'); return; }
+      if (sol !== 'max' && (sol == null || sol <= 0)) { toast('Enter an amount in SOL, or Max'); return; }
+      if (!await confirmSheet('Send ' + (sol === 'max' ? 'everything that can go' : fmt(sol, 6) + ' SOL') + '?', 'To ' + dest + '. A transfer can\'t be undone.', 'Send', true)) return;
+      e.target.disabled = true; e.target.textContent = 'Sending…';
+      try {
+        const r = await post('/wallet', { action: 'withdraw', to: dest, sol });
+        setWallet(r.wallet); close();
+        const link = el('a', { href: 'https://solscan.io/tx/' + r.signature, target: '_blank', rel: 'noopener' }, 'View on Solscan');
+        const b2 = el('div'); const c2 = openSheet(b2);
+        put(b2, el('h3', null, r.confirmed ? 'Sent ' + r.sol + ' SOL' : 'Not confirmed yet'),
+          el('p', null, r.confirmed ? 'The transfer is confirmed on-chain.' : (r.error ? 'The transfer ' + r.error + '. ' : 'The network hasn\'t confirmed it yet. ') + 'Check it on Solscan before trying again.'),
+          link, el('button', { class: 'btn block', onclick: c2 }, 'Done'));
+      } catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Review'; }
+    };
+    put(body, el('h3', null, 'Withdraw SOL'),
+      el('p', null, 'Sends SOL from the bot wallet (' + fmt(w.balanceSol, 4) + ' SOL) to another Solana address. Double-check the address: a transfer can\'t be undone.'
+        + (w.source === 'live' && data && data.positions && data.positions.length ? ' 0.02 SOL stays to sell the open positions.' : '')),
+      to,
+      el('div', { style: 'display: flex; gap: 8px; align-items: center; margin-top: 8px' }, amt,
+        el('button', { class: 'btn', type: 'button', style: SMALL, onclick: () => { max = true; amt.value = 'Max'; } }, 'Max')),
+      el('button', { class: 'btn primary block', onclick: send }, 'Review'),
+      el('button', { class: 'btn block', onclick: close }, 'Cancel'));
+  }
+
+  async function removeFlow() {
+    const w = wallet;
+    if (!await confirmSheet('Remove this wallet from the app?', 'The bot stops using ' + short(w.address) + '. Anything in it stays on-chain, reachable with its recovery phrase or private key.'
+      + (isNum(w.balanceSol) && w.balanceSol > 0 ? ' It holds ' + fmt(w.balanceSol, 4) + ' SOL: make sure you have the backup.' : ''), 'Remove wallet', true)) return;
+    try { setWallet(await post('/wallet', { action: 'remove', address: w.address })); toast('Wallet removed'); } catch (e) { toast(e.message); }
+  }
+
+  function goLiveFlow() {
+    const w = wallet, body = el('div');
+    const close = openSheet(body);
+    const input = el('input', { class: 'field', placeholder: 'Type REAL MONEY', 'aria-label': 'Type REAL MONEY to confirm', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+    const go = async (e) => {
+      if (input.value.trim().toUpperCase() !== 'REAL MONEY') { toast('Type REAL MONEY to confirm'); return; }
+      e.target.disabled = true; e.target.textContent = 'Starting…';
+      try { setWallet(await post('/wallet', { action: 'go-live', confirm: input.value })); close(); toast('Live trading on'); refresh(); }
+      catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = 'Go live'; }
+    };
+    put(body, el('h3', null, 'Trade with real money?'),
+      el('p', null, 'The bot will buy and sell with the SOL in ' + short(w.address) + ' on its own, around the clock: ' + limitsText(w) + '. Most meme coins go to zero, and no strategy tested here made money after costs. Switch back to paper at any time; Kill sells everything.'),
+      input,
+      el('button', { class: 'btn danger block', onclick: go }, 'Go live'),
+      el('button', { class: 'btn block', onclick: close }, 'Cancel'));
+  }
+
+  async function backToPaper() {
+    if (!await confirmSheet('Back to paper trading?', 'Live trading stops. It needs every live position sold first (Kill sells them all). The wallet and its SOL stay as they are.', 'Switch to paper')) return;
+    try { setWallet(await post('/wallet', { action: 'paper' })); toast('Back to paper trading'); refresh(); } catch (e) { toast(e.message); }
   }
 
   // ---------- daily recap ----------

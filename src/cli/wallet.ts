@@ -18,7 +18,18 @@ const [cmd, ...args] = process.argv.slice(2);
 // `watch <ADDR>`, or the older `npm run wallet -- <ADDR> | --stop`.
 const watchArg = cmd === 'watch' ? args[0] ?? '' : cmd && (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cmd) || cmd === '--stop') ? cmd : undefined;
 
-function ask(question: string, hidden = false): Promise<string> {
+let piped: string[] | undefined;
+async function ask(question: string, hidden = false): Promise<string> {
+  if (!process.stdin.isTTY) {
+    // Input from a pipe or file: read it all once, one line per question.
+    if (!piped) {
+      const chunks: Buffer[] = [];
+      for await (const c of process.stdin) chunks.push(c as Buffer);
+      piped = Buffer.concat(chunks).toString('utf8').split(/\r?\n/);
+    }
+    process.stdout.write(question + '\n');
+    return piped.shift() ?? '';
+  }
   return new Promise((resolve) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
     if (hidden && process.stdin.isTTY) {

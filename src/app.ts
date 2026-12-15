@@ -457,7 +457,7 @@ export async function createApp(config: Config, sql: Sql, opts: AppOptions = {})
         {
           id: 'key', label: 'A wallet just for the bot', ok: hasKey && !keyError && !locked && !unbacked,
           detail: keyError ?? locked ?? (unbacked ? 'made here, but its recovery phrase is not backed up yet'
-            : hasKey ? `${source === 'vault' ? (saved?.origin === 'created' ? 'made in the app' : 'imported in the app') : 'set on the server'}: ${address}` : 'no bot wallet yet'),
+            : hasKey ? `${source === 'vault' ? (saved?.origin === 'created' ? 'made in the app' : 'imported in the app') : node ? 'loaded from the key file or .env' : 'set on the server'}: ${address}` : 'no bot wallet yet'),
           fix: unbacked ? 'Tap Show recovery phrase, write the 12 words down on paper, then confirm.'
             : node ? 'Run npm run wallet -- create (a new wallet) or npm run wallet -- import (one you have). Never paste a private key into a website.'
               : 'Create a new wallet or import one you have, here in Settings › Wallet. A wallet only for the bot is safest.',
